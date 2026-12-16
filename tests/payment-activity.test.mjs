@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { reconcilePaymentActivity, sumPaymentActivity } from '../src/lib/payment-activity.ts';
+
+const customerId = { _id: 'customer', name: 'Contact', company: 'Company Ltd' };
+const invoice = { _id: 'inv-1', invoiceNumber: 'INV-001', customerId, total: 100000,
+  paidAt: '2026-12-16T03:00:00.000Z', paidSource: 'manual' };
+const receipt = { _id: 'receipt-1', paymentNumber: 'PAY-001', customerId,
+  invoiceId: { _id: invoice._id, invoiceNumber: invoice.invoiceNumber },
+  date: '2026-12-15T03:00:00.000Z', amount: 25000, paymentMode: 'bank_transfer', source: 'recorded' };
+
+test('marking an invoice paid reflects its full amount and its known confirmation date', () => {
+  const rows = reconcilePaymentActivity([], [invoice]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].source, 'invoice_status');
+  assert.deepEqual(rows[0].invoiceId, receipt.invoiceId);
+  assert.equal(rows[0].amount, 100000);
+  assert.equal(rows[0].paymentMode, 'marked_paid');
+  assert.equal(rows[0].paymentNumber, null);
+  assert.equal(rows[0].date, invoice.paidAt);
+});
+
+test('recorded partial payments reduce the status-confirmed balance, without duplicating receipts', () => {
+  const rows = reconcilePaymentActivity([receipt], [invoice]);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map(row => row.amount), [75000, 25000]);
+  assert.deepEqual(rows[1], receipt);
+  assert.equal(sumPaymentActivity(rows, new Date('2026-12-01'), new Date('2027-01-01')), 100000);
+  for (const amount of [100000, 125000]) {
+    const full = { ...receipt, amount };
+    assert.deepEqual(reconcilePaymentActivity([full], [invoice]), [full]);
+  }
+});
+
+test('moving status away from Paid removes only the confirmation, preserving recorded receipts', () => {
+  assert.deepEqual(reconcilePaymentActivity([receipt], []), [receipt]);
+});
+
+test('legacy paid invoices without a receipt are visible but undated; ambiguous partial legacy payments are not inflated', () => {
+  const legacy = { ...invoice, paidAt: undefined, paidSource: undefined };
+  const rows = reconcilePaymentActivity([], [legacy]);
+  assert.equal(rows[0].date, null);
+  assert.equal(rows[0].amount, 100000);
+  assert.equal(sumPaymentActivity(rows, new Date('2026-12-01'), new Date('2027-01-01')), 0);
+  assert.deepEqual(reconcilePaymentActivity([receipt], [legacy]), [receipt]);
+  assert.deepEqual(reconcilePaymentActivity([receipt], [{ ...invoice, paidSource: 'payment' }]), [receipt]);
+});
+
+test('only linked receipts reduce the confirmed balance and monthly totals respect dates', () => {
+  const unlinked = { ...receipt, invoiceId: null };
+  const rows = reconcilePaymentActivity([unlinked], [invoice]);
+  assert.equal(rows[0].amount, 100000);
+  assert.equal(sumPaymentActivity(rows, new Date('2026-12-16'), new Date('2027-01-01')), 100000);
+  assert.equal(sumPaymentActivity(rows, new Date('2026-12-01'), new Date('2026-12-16')), 25000);
+  assert.equal(sumPaymentActivity(rows, new Date('2027-01-01'), new Date('2027-02-01')), 0);
+});

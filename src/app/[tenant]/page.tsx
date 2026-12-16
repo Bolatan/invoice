@@ -2,7 +2,8 @@ import dbConnect from "@/lib/db";
 import Customer from "@/models/Customer";
 import Invoice from "@/models/Invoice";
 import Expense from "@/models/Expense";
-import Payment from "@/models/Payment";
+import { getPaymentActivity } from "@/lib/payment-queries";
+import { sumPaymentActivity } from "@/lib/payment-activity";
 import { DashboardClient } from "@/components/dashboard/DashboardClient";
 import { getOrganizationBySlug } from "@/lib/tenant";
 import { notFound } from "next/navigation";
@@ -38,11 +39,9 @@ async function getDashboardData(tenant: string) {
   const monthlyExpenses = monthlyExpensesData[0]?.total || 0;
 
   // 4. Monthly Payments
-  const monthlyPaymentsData = await Payment.aggregate([
-    { $match: { organizationId, date: { $gte: startOfMonth } } },
-    { $group: { _id: null, total: { $sum: '$amount' } } }
-  ]);
-  const monthlyPayments = monthlyPaymentsData[0]?.total || 0;
+  const paymentActivity = await getPaymentActivity(organizationId);
+  const nextMonth = new Date(startOfMonth.getFullYear(), startOfMonth.getMonth() + 1, 1);
+  const monthlyPayments = sumPaymentActivity(paymentActivity, startOfMonth, nextMonth);
 
   // 5. Chart Data (Revenue for last 6 months)
   const chartData = [];
@@ -51,16 +50,12 @@ async function getDashboardData(tenant: string) {
     d.setDate(1); // Set to 1st to avoid rollover issues when current date is 29th-31st
     d.setMonth(d.getMonth() - i);
     const monthStart = new Date(d.getFullYear(), d.getMonth(), 1);
-    const monthEnd = new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999);
-
-    const monthlyRevenue = await Payment.aggregate([
-      { $match: { organizationId, date: { $gte: monthStart, $lte: monthEnd } } },
-      { $group: { _id: null, total: { $sum: '$amount' } } }
-    ]);
+    const monthEnd = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+    const monthlyRevenue = sumPaymentActivity(paymentActivity, monthStart, monthEnd);
 
     chartData.push({
       name: d.toLocaleString('default', { month: 'short' }),
-      revenue: monthlyRevenue[0]?.total || 0
+      revenue: monthlyRevenue
     });
   }
 

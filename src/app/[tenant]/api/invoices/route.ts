@@ -109,9 +109,12 @@ async function saveInvoice(request: Request, { params }: Context, editing: boole
     };
 
     if (invoice) {
-      // An explicit, validated status edit changes only the invoice status.
-      // Omitted status preserves it, and payment records are never rewritten.
-      invoice.set({ ...fields, ...(status !== undefined ? { status } : {}) });
+      // An explicit status change confirms or removes the unpaid balance in
+      // payment activity without rewriting actual receipt documents.
+      const paidConfirmation = status !== undefined && status !== invoice.status
+        ? { paidAt: status === 'paid' ? new Date() : undefined, paidSource: status === 'paid' ? 'manual' : undefined }
+        : {};
+      invoice.set({ ...fields, ...(status !== undefined ? { status } : {}), ...paidConfirmation });
       await invoice.save();
       return NextResponse.json(invoice);
     }

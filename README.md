@@ -82,8 +82,9 @@ phone, and company. The existing ID, invoice references, and unedited fields
 are retained.
 
 Choose **Edit** in the Invoices list and select an invoice status (Draft,
-Sent, Paid, Overdue, or Cancelled). A manual status change does not create,
-reverse, or edit a payment. New invoices continue to start as Draft.
+Sent, Paid, Overdue, or Cancelled). New invoices continue to start as Draft.
+Marking Paid confirms the remaining balance in Payments Received without
+creating or modifying independent receipt records.
 
 ## Customer registration troubleshooting
 
@@ -153,3 +154,22 @@ and the Tech Trends business address (9 Bunmitola Adeboye St, Oke-Afa, Isolo)
 and telephone (+2348033871450) beneath the logo. If no company is recorded,
 the PDF says “Company name not provided”; edit the customer's company field
 to correct it. The individual contact's name remains available for email greetings.
+
+## Payments Received from paid invoices
+
+Mark an invoice Paid to confirm its remaining outstanding balance, dated at
+the status change. Payments Received displays this amount as **Marked paid**,
+with the invoice number and customer, separate from actual recorded receipts.
+Linked receipt amounts reduce the status-confirmed balance, so the same money
+is not counted twice. Reverting the invoice status removes its confirmation
+but preserves recorded receipts. A status confirmation does not invent a
+payment method, reference or receipt number. Dashboard and revenue reports
+use the same reconciliation, counting dated activity in the appropriate month.
+
+Existing paid invoices with no linked receipts appear as undated status
+confirmations. Older paid invoices with partial linked receipts are ambiguous
+because older versions prematurely marked them paid; only their actual
+receipts are counted until an explicit new Paid confirmation is made.
+The date of an old status confirmation is not fabricated or assigned to a
+reporting period. Recording a new linked payment marks the invoice Paid only
+when cumulative receipts meet its total.
