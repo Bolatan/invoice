@@ -67,3 +67,33 @@ node --test tests/*.test.mjs
 
 As with the existing tenant APIs, restrict access to trusted authenticated
 users at your deployment boundary; a tenant slug alone is not authentication.
+
+## Customer registration troubleshooting
+
+The customer form shows server validation, duplicate-email, and database errors
+without clearing unsaved details. The customer list refreshes after successful
+creation. Email addresses are trimmed and normalized to lowercase; email
+uniqueness is scoped to the organization.
+
+If registration reports a **legacy email index**, the database may still have
+the original single-tenant unique `email_1` index. Mongoose does not remove
+old indexes when a schema is changed. With Node.js 22.18+ and `MONGODB_URI`
+set to the **invoice application's database**, inspect it first:
+
+```bash
+node --env-file-if-exists=.env.local scripts/migrate-customer-email-index.mjs
+```
+
+After confirming this is the intended database (and not a collection shared
+with another application requiring globally unique emails), apply the migration:
+
+```bash
+node --env-file-if-exists=.env.local scripts/migrate-customer-email-index.mjs --apply
+```
+
+The migration targets only the exact legacy, unfiltered unique `email_1`
+index; it creates and verifies a unique `organizationId_1_email_1` index
+before removing the obsolete index. It does not delete or change any customer
+documents. If the new index cannot be created, the old index remains intact.
+It requires MongoDB permissions to inspect, create, and drop the specific
+index. Do not run broad index synchronization or remove unrelated indexes.
