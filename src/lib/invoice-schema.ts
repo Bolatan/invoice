@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+export const invoiceStatuses = ["draft", "sent", "paid", "overdue", "cancelled"] as const;
+export const invoiceStatusSchema = z.enum(invoiceStatuses);
+
 export const invoiceSchema = z.object({
   invoiceNumber: z.string().trim().min(1, "Invoice number is required"),
   customerId: z.string().regex(/^[a-f\d]{24}$/i, "Select a customer"),
@@ -14,6 +17,7 @@ export const invoiceSchema = z.object({
   })).min(1, "At least one item is required"),
   tax: z.number().min(0, "Tax cannot be negative"),
   notes: z.string(),
+  status: invoiceStatusSchema.optional(),
 }).refine((invoice) => !invoice.isRecurring || !!invoice.recurringInterval, {
   message: "Select a recurring interval",
   path: ["recurringInterval"],

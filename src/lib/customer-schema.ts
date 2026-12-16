@@ -18,3 +18,11 @@ export const customerSchema = z.object({
 });
 
 export type CustomerFormValues = z.infer<typeof customerSchema>;
+
+export interface CustomerDetails {
+  _id: string;
+  name: string;
+  email: string;
+  phone?: string;
+  company?: string;
+}

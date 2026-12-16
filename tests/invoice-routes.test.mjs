@@ -78,13 +78,18 @@ test('create and edit use tenant-scoped queries and recalculate saved totals', a
     assert.deepEqual(query, { _id: invoiceId, organizationId });
     return record;
   });
-  const updated = await PUT(request({ ...validInvoice, id: invoiceId, status: 'draft' }), ctx);
+  const updated = await PUT(request({ ...validInvoice, id: invoiceId }), ctx);
   assert.equal(updated.status, 200);
   assert.equal(edits.total, 312);
   assert.equal(edits.items[0].amount, 300);
   assert.equal(edits.status, undefined);
   assert.equal(edits.organizationId, undefined);
   assert.equal(record.status, 'paid');
+  for (const status of ['draft', 'sent', 'paid', 'overdue', 'cancelled']) {
+    assert.equal((await PUT(request({ ...validInvoice, id: invoiceId, status }), ctx)).status, 200);
+    assert.equal(edits.status, status);
+  }
+  assert.equal((await PUT(request({ ...validInvoice, id: invoiceId, status: 'invalid' }), ctx)).status, 400);
   t.mock.method(Invoice, 'findOne', async () => null);
   assert.equal((await PUT(request({ ...validInvoice, id: invoiceId }), ctx)).status, 404);
 });

@@ -49,7 +49,8 @@ test('invoice schema validates edit/create fields and ignores non-editable data'
     items: [{ ...validInvoice.items[0], amount: 1 }],
   });
   assert.equal(parsed.organizationId, undefined);
-  assert.equal(parsed.status, undefined);
+  assert.equal(parsed.status, "paid");
+  assert.equal(invoiceSchema.safeParse({ ...validInvoice, status: "invalid" }).success, false);
   assert.equal(parsed.total, undefined);
   assert.equal(parsed.items[0].amount, undefined);
   assert.equal(calculateInvoiceTotals(parsed.items, parsed.tax).total, 300);

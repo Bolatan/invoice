@@ -61,12 +61,13 @@ async function saveInvoice(request: Request, { params }: Context, editing: boole
       ...body,
       tax: body.tax ?? invoice?.tax ?? 0,
       notes: body.notes ?? invoice?.notes ?? '',
+      status: editing ? body.status : undefined,
     });
     if (!parsed.success) {
       return NextResponse.json({ error: parsed.error.issues[0]?.message || 'Invalid invoice data' }, { status: 400 });
     }
 
-    const data = parsed.data;
+    const { status, ...data } = parsed.data;
     const customer = await Customer.findOne({ _id: data.customerId, organizationId: organization._id });
     if (!customer) {
       return NextResponse.json({ error: 'Invalid customer for this organization' }, { status: 400 });
@@ -90,8 +91,9 @@ async function saveInvoice(request: Request, { params }: Context, editing: boole
     };
 
     if (invoice) {
-      // Update the existing record, preserving its ID, organization and payment status.
-      invoice.set(fields);
+      // An explicit, validated status edit changes only the invoice status.
+      // Omitted status preserves it, and payment records are never rewritten.
+      invoice.set({ ...fields, ...(status !== undefined ? { status } : {}) });
       await invoice.save();
       return NextResponse.json(invoice);
     }

@@ -38,8 +38,9 @@ export async function GET(request: Request, { params }: Context) {
   }
 }
 
-export async function POST(request: Request, { params }: Context) {
-  const parsed = customerSchema.safeParse(await request.json().catch(() => null));
+async function saveCustomer(request: Request, { params }: Context, editing: boolean) {
+  const body = await request.json().catch(() => null);
+  const parsed = customerSchema.safeParse(body);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     return NextResponse.json({
@@ -56,12 +57,24 @@ export async function POST(request: Request, { params }: Context) {
     }
 
     const data = parsed.data;
+    let customerScope: { _id: string; organizationId: typeof organization._id } | undefined;
+    if (editing) {
+      if (typeof body?.id !== 'string' || !/^[a-f\d]{24}$/i.test(body.id)) {
+        return NextResponse.json({ error: 'Invalid customer ID' }, { status: 400 });
+      }
+      customerScope = { _id: body.id, organizationId: organization._id };
+      if (!await Customer.exists(customerScope)) {
+        return NextResponse.json({ error: 'Customer not found' }, { status: 404 });
+      }
+    }
+
     // An existing tenant customer should be reused rather than duplicated,
     // including older records that stored email addresses with mixed casing.
     const escapedEmail = data.email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const existingQuery = {
       organizationId: organization._id,
       email: { $regex: `^${escapedEmail}$`, $options: 'i' },
+      ...(customerScope ? { _id: { $ne: customerScope._id } } : {}),
     };
     const duplicateEmailResponse = () => NextResponse.json({
       error: 'A customer with this email already exists. Please use the existing customer or enter a different email address.',
@@ -80,6 +93,15 @@ export async function POST(request: Request, { params }: Context) {
     // uniqueness conflict. Ordinary validation and database failures are not retried.
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
+        if (customerScope) {
+          // Keep the same customer ID, and change only editable fields.
+          const customer = await Customer.findOneAndUpdate(customerScope, { $set: data }, {
+            new: true,
+            runValidators: true,
+          });
+          if (!customer) return NextResponse.json({ error: 'Customer not found' }, { status: 404 });
+          return NextResponse.json(customer);
+        }
         const customer = await Customer.create({ ...data, organizationId: organization._id });
         return NextResponse.json(customer, { status: 201 });
       } catch (error) {
@@ -123,4 +145,12 @@ export async function POST(request: Request, { params }: Context) {
     }
     return NextResponse.json({ error: 'Unable to save the customer. Please try again or contact your administrator.' }, { status: 500 });
   }
+}
+
+export async function POST(request: Request, context: Context) {
+  return saveCustomer(request, context, false);
+}
+
+export async function PUT(request: Request, context: Context) {
+  return saveCustomer(request, context, true);
 }

@@ -68,6 +68,16 @@ node --test tests/*.test.mjs
 As with the existing tenant APIs, restrict access to trusted authenticated
 users at your deployment boundary; a tenant slug alone is not authentication.
 
+## Editing existing records
+
+Choose **Edit** in the Customers list to update a customer's name, email,
+phone, and company. The existing ID, invoice references, and unedited fields
+are retained.
+
+Choose **Edit** in the Invoices list and select an invoice status (Draft,
+Sent, Paid, Overdue, or Cancelled). A manual status change does not create,
+reverse, or edit a payment. New invoices continue to start as Draft.
+
 ## Customer registration troubleshooting
 
 The customer form shows server validation, duplicate-email, and database errors

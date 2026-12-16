@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/Input";
 import { Trash2 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
 import { calculateInvoiceTotals, type InvoiceDetails } from "@/lib/invoice";
-import { invoiceSchema, type InvoiceFormValues } from "@/lib/invoice-schema";
+import { invoiceSchema, invoiceStatuses, invoiceStatusSchema, type InvoiceFormValues } from "@/lib/invoice-schema";
 
 interface InvoiceFormProps {
   invoice?: InvoiceDetails;
@@ -33,6 +33,7 @@ function getDefaults(invoice?: InvoiceDetails): InvoiceFormValues {
       items: invoice.items.map(({ description, quantity, rate }) => ({ description, quantity, rate })),
       tax: invoice.tax ?? 0,
       notes: invoice.notes ?? "",
+      status: invoiceStatusSchema.safeParse(invoice.status).data,
     };
   }
   return {
@@ -95,11 +96,15 @@ export function InvoiceForm({ invoice, onClose, onSuccess }: InvoiceFormProps) {
       setSubmitError("Invoice amount is too large or invalid.");
       return;
     }
+    const { status, ...editableData } = data;
+    // Preserve an automatic payment/email status change occurring while the
+    // form is open unless the user deliberately selected a new status.
+    const statusUpdate = invoice && status !== invoice.status && status !== undefined ? { status } : {};
     try {
       const res = await fetch(`/${tenant}/api/invoices`, {
         method: invoice ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...data, ...calculated, ...(invoice ? { id: invoice._id } : {}) }),
+        body: JSON.stringify({ ...editableData, ...calculated, ...statusUpdate, ...(invoice ? { id: invoice._id } : {}) }),
       });
 
       const result = await res.json().catch(() => ({}));
@@ -118,12 +123,12 @@ export function InvoiceForm({ invoice, onClose, onSuccess }: InvoiceFormProps) {
       <DialogContent className="sm:max-w-[800px] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{invoice ? "Edit Invoice" : "Create New Invoice"}</DialogTitle>
-          <DialogDescription>{invoice ? "Update the customer, dates, and invoice items." : "Enter the customer, dates, and invoice items."}</DialogDescription>
+          <DialogDescription>{invoice ? "Update the customer, dates, status, and invoice items." : "Enter the customer, dates, and invoice items."}</DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-6 pt-4">
           {invoice?.status === "paid" && (
             <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">
-              This invoice is marked paid. Editing it will not change recorded payments or its payment status.
+              This invoice is marked paid. Editing the invoice or its status does not change recorded payments.
             </p>
           )}
           <fieldset disabled={isSubmitting} className="space-y-6">
@@ -159,6 +164,20 @@ export function InvoiceForm({ invoice, onClose, onSuccess }: InvoiceFormProps) {
                 <Input id={`${formId}-due`} {...register("dueDate")} type="date" />
                 {errors.dueDate && <p className="text-xs text-red-600">{errors.dueDate.message}</p>}
               </div>
+              {invoice && (
+                <div className="space-y-2 sm:col-span-2">
+                  <label htmlFor={`${formId}-status`} className="text-sm font-medium">Invoice Status</label>
+                  <select id={`${formId}-status`} {...register("status")}
+                    className="flex h-10 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <option value="" disabled>Select status</option>
+                    {invoiceStatuses.map(status => (
+                      <option key={status} value={status}>{status[0].toUpperCase() + status.slice(1)}</option>
+                    ))}
+                  </select>
+                  {errors.status && <p role="alert" className="text-xs text-red-600">{errors.status.message}</p>}
+                  <p className="text-xs text-gray-500">Changing status manually does not create, reverse or modify a payment.</p>
+                </div>
+              )}
             </div>
 
             <div className="space-y-2">

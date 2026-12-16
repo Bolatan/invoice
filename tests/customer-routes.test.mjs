@@ -20,7 +20,7 @@ registerHooks({
 
 const { default: Organization } = await import('../src/models/Organization.ts');
 const { default: Customer } = await import('../src/models/Customer.ts');
-const { POST, GET } = await import('../src/app/[tenant]/api/customers/route.ts');
+const { POST, PUT, GET } = await import('../src/app/[tenant]/api/customers/route.ts');
 const { migrateCustomerEmailIndex } = await import('../src/lib/customer-indexes.ts');
 
 const organizationId = '507f1f77bcf86cd799439010';
@@ -56,6 +56,57 @@ test('valid input creates a tenant-scoped customer with normalized contact detai
   assert.equal(response.status, 201);
   assert.equal((await response.json()).email, 'test+sales@example.com');
   assert.equal(create.mock.callCount(), 1);
+});
+
+const customerId = '507f1f77bcf86cd799439011';
+
+test('editing a customer preserves its ID, scope and unedited fields, even with the same email', async t => {
+  mockTenant(t);
+  t.mock.method(Customer, 'exists', async query => {
+    assert.equal(query.organizationId, organizationId);
+    if (query._id === customerId) return { _id: customerId };
+    assert.deepEqual(query._id, { $ne: customerId });
+    assert.equal(query.email.$regex, '^test\\+sales@example\\.com$');
+    return null;
+  });
+  const update = t.mock.method(Customer, 'findOneAndUpdate', async (scope, changes, options) => {
+    assert.deepEqual(scope, { _id: customerId, organizationId });
+    assert.equal(options.runValidators, true);
+    assert.equal(options.new, true);
+    assert.equal(changes.$set.name, 'Example Customer');
+    assert.equal(changes.$set.email, 'test+sales@example.com');
+    assert.equal(changes.$set.organizationId, undefined);
+    assert.equal(changes.$set._id, undefined);
+    assert.equal(changes.$set.address, undefined);
+    return { _id: customerId, ...changes.$set, address: { city: 'Existing address' } };
+  });
+  const response = await PUT(request({ ...valid, id: customerId, organizationId: 'other', _id: 'injected' }), ctx);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json())._id, customerId);
+  assert.equal(update.mock.callCount(), 1);
+});
+
+test('editing rejects a duplicate email belonging to a different customer in the same organization', async t => {
+  mockTenant(t);
+  t.mock.method(Customer, 'exists', async query => query._id === customerId
+    ? { _id: customerId } : { _id: 'another-customer' });
+  const update = t.mock.method(Customer, 'findOneAndUpdate', async () => assert.fail('Unexpected write'));
+  const response = await PUT(request({ ...valid, id: customerId }), ctx);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).field, 'email');
+  assert.equal(update.mock.callCount(), 0);
+});
+
+test('editing refuses invalid and out-of-tenant customer IDs', async t => {
+  mockTenant(t);
+  t.mock.method(Customer, 'exists', async query => {
+    assert.deepEqual(query, { _id: customerId, organizationId });
+    return null;
+  });
+  const update = t.mock.method(Customer, 'findOneAndUpdate', async () => assert.fail('Unexpected write'));
+  assert.equal((await PUT(request({ ...valid, id: 'bad-id' }), ctx)).status, 400);
+  assert.equal((await PUT(request({ ...valid, id: customerId }), ctx)).status, 404);
+  assert.equal(update.mock.callCount(), 0);
 });
 
 test('invalid input is rejected with a field-level message before database writes', async t => {
