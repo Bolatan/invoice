@@ -90,3 +90,37 @@ export async function POST(request: Request, { params }: Context) {
     return NextResponse.json({ error: 'Unable to save payment' }, { status: 400 });
   }
 }
+
+const paidDateSchema = z.object({ invoiceId: id, date: z.iso.date() });
+
+/** Recover a known historical date without changing a previously saved paid timestamp. */
+export async function PATCH(request: Request, { params }: Context) {
+  try {
+    const { tenant } = await params;
+    const organization = await getOrganizationBySlug(tenant);
+    if (!organization) return NextResponse.json({ error: 'Organization not found' }, { status: 404 });
+
+    const parsed = paidDateSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) return NextResponse.json({ error: 'Select a valid paid date and invoice' }, { status: 400 });
+
+    const { invoiceId, date } = parsed.data;
+    // Use Lagos business dates for historical entries. A prior status change cannot be in the future.
+    const today = new Intl.DateTimeFormat('en-CA', {
+      year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'Africa/Lagos',
+    }).format(new Date());
+    if (date > today) return NextResponse.json({ error: 'Paid date cannot be in the future' }, { status: 400 });
+
+    const paidAt = new Date(date);
+    const result = await Invoice.updateOne(
+      { _id: invoiceId, organizationId: organization._id, status: 'paid', paidAt: null },
+      { $set: { paidAt } },
+    );
+    if (!result.matchedCount) {
+      return NextResponse.json({ error: 'Invoice is not paid, was not found, or already has a paid date. Refresh and try again.' }, { status: 409 });
+    }
+    return NextResponse.json({ date: paidAt.toISOString() });
+  } catch (error) {
+    console.error('Unable to save historical paid date', error);
+    return NextResponse.json({ error: 'Unable to save the paid date. Please try again.' }, { status: 500 });
+  }
+}

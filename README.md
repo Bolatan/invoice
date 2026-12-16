@@ -171,7 +171,9 @@ confirmations. Older paid invoices with partial linked receipts are ambiguous
 because older versions prematurely marked them paid; only their actual
 receipts are counted until an explicit new Paid confirmation is made.
 The date of an old status confirmation is not fabricated or assigned to a
-reporting period. Recording a new linked payment marks the invoice Paid only
+reporting period. Use **Set paid date** on the Payments Received row to enter
+the actual historical date if known. This fills the missing date once,
+without overwriting an existing paid timestamp or recording a separate receipt. Recording a new linked payment marks the invoice Paid only
 when cumulative receipts meet its total.
 
 ## Subscription dates

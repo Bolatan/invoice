@@ -26,7 +26,7 @@ const { GET: GET_TAX, PUT: PUT_TAX } = await import('../src/app/[tenant]/api/tax
 const { default: Customer } = await import('../src/models/Customer.ts');
 const { GET, POST, PUT } = await import('../src/app/[tenant]/api/invoices/route.ts');
 const { default: Payment } = await import('../src/models/Payment.ts');
-const { GET: GET_PAYMENT, POST: POST_PAYMENT } = await import('../src/app/[tenant]/api/payments/route.ts');
+const { GET: GET_PAYMENT, POST: POST_PAYMENT, PATCH: PATCH_PAYMENT } = await import('../src/app/[tenant]/api/payments/route.ts');
 const { POST: EMAIL } = await import('../src/app/[tenant]/api/email/route.ts');
 
 const organizationId = '507f1f77bcf86cd799439010';
@@ -372,4 +372,27 @@ test('subscription dates are saved on create and edit, preserved when omitted an
   const withoutDates = await without.json();
   assert.equal(withoutDates.subscriptionStartDate, undefined);
   assert.equal(withoutDates.subscriptionEndDate, undefined);
+});
+
+test('historical paid dates can be restored once without changing actual receipts or status', async t => {
+  mockOrganization(t);
+  let restored;
+  const update = t.mock.method(Invoice, 'updateOne', async (query, change) => {
+    assert.deepEqual(query, { _id: invoiceId, organizationId, status: 'paid', paidAt: null });
+    assert.deepEqual(Object.keys(change.$set), ['paidAt']);
+    if (restored) return { matchedCount: 0 };
+    restored = change.$set.paidAt;
+    assert.ok(restored instanceof Date);
+    return { matchedCount: 1 };
+  });
+  const body = { invoiceId, date: '2020-04-15' };
+  for (const invalid of [{ ...body, date: '2020-02-30' }, { ...body, date: '9999-12-31' }, { ...body, invoiceId: 'invalid' }]) {
+    assert.equal((await PATCH_PAYMENT(request(invalid), ctx)).status, 400);
+  }
+  assert.equal(update.mock.callCount(), 0);
+  const result = await PATCH_PAYMENT(request({ ...body, organizationId: 'other', status: 'draft', amount: 1 }), ctx);
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), { date: '2020-04-15T00:00:00.000Z' });
+  assert.equal((await PATCH_PAYMENT(request({ ...body, date: '2020-01-01' }), ctx)).status, 409);
+  assert.equal(restored.toISOString(), '2020-04-15T00:00:00.000Z');
 });
