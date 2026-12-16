@@ -25,6 +25,7 @@ const { emailIsConfigured, sendInvoiceEmail } = await import('../src/lib/email.t
 const invoice = {
   invoiceNumber: 'INV-001',
   customerName: 'Test Customer',
+  customerCompany: 'Test Company Ltd',
   date: '2026-12-16',
   dueDate: '2027-01-15',
   items: [{ description: 'Sample service', quantity: 3, rate: 2500, amount: 7500 }],
@@ -47,9 +48,10 @@ test('the shared PDF generator produces a branded itemized invoice in Node', () 
   assert.ok(pdf.includes('/Subtype /Image'), 'The logo image is embedded in the PDF');
   assert.ok(pdf.includes('/Width 1284'));
   assert.ok(pdf.includes('/Height 359'));
-  for (const content of ['INV-001', 'Test Customer', 'Sample service', 'NGN 7500.00', '2027-01-15']) {
+  for (const content of ['INV-001', 'Bill To: Test Company Ltd', 'Sample service', 'NGN 7500.00', '2027-01-15', '9 Bunmitola Adeboye St,', 'Oke-Afa, Isolo', 'Phone: +2348033871450']) {
     assert.ok(pdf.includes(content), `PDF contains ${content}`);
   }
+  assert.ok(!pdf.includes('Test Customer'), 'No contact name in the billing entity');
   assert.equal(invoiceFilename('INV/001'), 'Invoice_INV_001.pdf');
 });
 
@@ -83,6 +85,10 @@ test('SMTP rejects missing configuration and emails a PDF to the specified recip
         assert.equal(message.attachments[0].filename, 'Invoice_INV-001.pdf');
         assert.equal(message.attachments[0].content.toString('ascii', 0, 5), '%PDF-');
         assert.ok(message.attachments[0].content.includes('/Subtype /Image'), 'Emailed PDF embeds the logo');
+        assert.ok(message.attachments[0].content.includes('Bill To: Test Company Ltd'));
+        assert.ok(message.attachments[0].content.includes('Phone: +2348033871450'));
+        assert.ok(!message.attachments[0].content.includes('Test Customer'));
+        assert.match(message.text, /Hello Test Customer,/);
         assert.match(message.text, /INV-001/);
         return { accepted };
       },
@@ -112,14 +118,32 @@ test('only paid invoices display a PAID stamp in the generated PDF', () => {
 });
 
 test('invoice list PDF preview is a PDF blob containing saved customer, logo, tax and paid status', async () => {
-  const saved = { ...invoice, _id: 'invoice-id', customerId: { _id: 'customer-id', name: 'Saved Customer' },
+  const saved = { ...invoice, _id: 'invoice-id', customerId: { _id: 'customer-id', name: 'Saved Customer', company: 'Saved Company Ltd' },
     taxMode: 'percentage', taxValue: 7.5, tax: 562.5, total: 8062.5, status: 'paid', isRecurring: false };
   const doc = createSavedInvoicePdf(saved);
   const preview = doc.output('blob');
   assert.equal(preview.type, 'application/pdf');
   const bytes = Buffer.from(await preview.arrayBuffer());
   assert.deepEqual(bytes, Buffer.from(doc.output('arraybuffer')));
-  for (const content of ['Saved Customer', '/Subtype /Image', '(PAID)', '7.5%', 'NGN 8062.50']) {
+  for (const content of ['Bill To: Saved Company Ltd', '/Subtype /Image', '(PAID)', '7.5%', 'NGN 8062.50', '9 Bunmitola Adeboye St,', 'Oke-Afa, Isolo', 'Phone: +2348033871450']) {
     assert.ok(bytes.includes(content), `Preview includes ${content}`);
   }
+});
+
+test('invoices without a company name never substitute the personal contact name', () => {
+  for (const customerCompany of ['', '  ', null, undefined]) {
+    const pdf = Buffer.from(createInvoicePdf({ ...invoice, customerCompany })
+      .output('arraybuffer'));
+    assert.ok(pdf.includes('Bill To: Company name not provided'));
+    assert.ok(!pdf.includes('Test Customer'));
+  }
+});
+
+test('long company names wrap without omitting any words', () => {
+  const company = 'International Engineering Infrastructure Procurement and Technology Services Limited';
+  const pdf = Buffer.from(createInvoicePdf({ ...invoice, customerCompany: company })
+    .output('arraybuffer'));
+  assert.ok(pdf.includes('International Engineering Infrastructure'));
+  assert.ok(pdf.includes('Technology Services Limited'));
+  assert.ok(pdf.includes('Sample service'));
 });

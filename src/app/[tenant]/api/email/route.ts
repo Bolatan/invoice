@@ -42,6 +42,7 @@ export async function POST(
       await sendInvoiceEmail(email.data, {
         invoiceNumber: invoice.invoiceNumber,
         customerName: customer.name,
+        customerCompany: customer.company,
         date: invoice.date,
         dueDate: invoice.dueDate,
         items: invoice.items,

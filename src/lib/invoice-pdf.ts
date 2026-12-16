@@ -8,6 +8,7 @@ import type { TaxMode } from "./tax";
 export interface PrintableInvoice {
   invoiceNumber: string;
   customerName: string;
+  customerCompany?: string | null;
   date: string | Date;
   dueDate: string | Date;
   items: InvoiceItem[];
@@ -52,16 +53,33 @@ export function createInvoicePdf(invoice: PrintableInvoice) {
     doc.setTextColor(0, 0, 0);
   }
 
+  // Use the company's name only in Bill To; the individual contact name
+  // remains available for email greetings, not the invoice's billing entity.
+  const company = invoice.customerCompany?.trim() || "Company name not provided";
+  const detailsY = 35;
   doc.setFontSize(10);
-  doc.text([
+  const billingLines: string[] = [
     `Invoice Number: ${invoice.invoiceNumber}`,
     `Date: ${dateLabel(invoice.date)}`,
     `Due Date: ${dateLabel(invoice.dueDate)}`,
-    `Bill To: ${invoice.customerName}`,
-  ], 14, 31);
+    `Bill To: ${company}`,
+  ].flatMap(line => doc.splitTextToSize(line, 92));
+  const billingLineHeight = doc.getLineHeight() / doc.internal.scaleFactor;
+  doc.text(billingLines, 14, detailsY);
 
+  // Show Tech Trends' business address and telephone beneath the logo.
+  doc.setFontSize(9);
+  const contactLines = [...BRAND.address, `Phone: ${BRAND.phone}`];
+  const contactLineHeight = doc.getLineHeight() / doc.internal.scaleFactor;
+  doc.text(contactLines, rightEdge, detailsY, { align: "right" });
+
+  // Keep itemized charges clear of wrapped invoice numbers or company names.
+  const headerBottom = detailsY + Math.max(
+    (billingLines.length - 1) * billingLineHeight,
+    (contactLines.length - 1) * contactLineHeight,
+  );
   autoTable(doc, {
-    startY: 55,
+    startY: Math.max(58, headerBottom + 9),
     head: [["Description", "Quantity", "Rate", "Amount"]],
     body: invoice.items.map(item => [
       item.description,
@@ -94,6 +112,7 @@ export function createSavedInvoicePdf(invoice: InvoiceDetails) {
   return createInvoicePdf({
     ...invoice,
     customerName: invoice.customerId?.name ?? "Unknown customer",
+    customerCompany: invoice.customerId?.company,
   });
 }
 

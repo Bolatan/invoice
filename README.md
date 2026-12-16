@@ -147,3 +147,9 @@ Click **Preview** in an invoice's Actions column to view its actual PDF
 inside the application. The preview uses the same generator as Download PDF
 and email attachments, including the logo, taxes and PAID stamp. Browsers
 without inline PDF support can download the document from the preview dialog.
+
+All invoice PDFs display the customer's saved company name as **Bill To**,
+and the Tech Trends business address (9 Bunmitola Adeboye St, Oke-Afa, Isolo)
+and telephone (+2348033871450) beneath the logo. If no company is recorded,
+the PDF says “Company name not provided”; edit the customer's company field
+to correct it. The individual contact's name remains available for email greetings.

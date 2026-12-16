@@ -1,5 +1,7 @@
 export const BRAND = {
   name: "Tech Trends",
+  address: ["9 Bunmitola Adeboye St,", "Oke-Afa, Isolo"],
+  phone: "+2348033871450",
   logoPath: "/brand/logo-full.png",
   logoWhitePath: "/brand/logo-full-white.png",
   // Logo pixel size is 1284 x 359; keep the ratio when scaling.
