@@ -2,76 +2,90 @@
 
 import React, { useState, useEffect } from "react";
 import { useTenant } from "@/components/providers/TenantProvider";
-import { Plus, Download, Mail, RefreshCw } from "lucide-react";
+import { Plus, Download, Mail, RefreshCw, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
-import { BRAND, loadLogoDataUrl } from "@/lib/brand";
+import { loadLogoDataUrl } from "@/lib/brand";
+import { createInvoicePdf, invoiceFilename } from "@/lib/invoice-pdf";
+import type { InvoiceDetails } from "@/lib/invoice";
 import { InvoiceForm } from "./InvoiceForm";
-import { formatCurrency, CURRENCY_SYMBOL } from "@/lib/utils";
-
-interface Invoice {
-  _id: string;
-  invoiceNumber: string;
-  customerId: { _id: string; name: string };
-  total: number;
-  status: string;
-  date: string;
-  isRecurring: boolean;
-  items: any[];
-}
+import { formatCurrency } from "@/lib/utils";
 
 export default function InvoicesPage() {
   const { tenant } = useTenant();
-  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [invoices, setInvoices] = useState<InvoiceDetails[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingInvoice, setEditingInvoice] = useState<InvoiceDetails | undefined>();
+  const [sendingId, setSendingId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ message: string; error: boolean } | null>(null);
+
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [loadedTenant, setLoadedTenant] = useState<string | null>(null);
 
   useEffect(() => {
-    fetchInvoices();
-  }, []);
+    const controller = new AbortController();
+    fetch(`/${tenant}/api/invoices`, { signal: controller.signal })
+      .then(async res => {
+        if (!res.ok) throw new Error("Unable to load invoices");
+        const data = await res.json();
+        if (controller.signal.aborted) return;
+        setInvoices(data);
+        setLoadError("");
+        setLoadedTenant(tenant);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setLoadError("Unable to load invoices. Please refresh and try again.");
+          setInvoices([]);
+          setLoadedTenant(tenant);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [tenant, refreshKey]);
 
-  const fetchInvoices = async () => {
+  const openForm = (invoice?: InvoiceDetails) => {
+    setEditingInvoice(invoice);
+    setFormOpen(true);
+  };
+
+  const generatePDF = async (invoice: InvoiceDetails) => {
     try {
-      const res = await fetch(`/${tenant}/api/invoices`);
-      const data = await res.json();
-      setInvoices(data);
-    } catch (error) {
-      console.error("Failed to fetch invoices", error);
-    } finally {
-      setLoading(false);
+      const logo = await loadLogoDataUrl();
+      const doc = createInvoicePdf({
+        ...invoice,
+        customerName: invoice.customerId?.name ?? "Unknown customer",
+      }, logo);
+      doc.save(invoiceFilename(invoice.invoiceNumber));
+    } catch {
+      setFeedback({ message: "Unable to generate the PDF. Please try again.", error: true });
     }
   };
 
-  const generatePDF = async (invoice: Invoice) => {
-    const doc = new jsPDF();
-    const logo = await loadLogoDataUrl();
-    if (logo) {
-      const w = 52;
-      doc.addImage(logo, "PNG", 210 - 14 - w, 12, w, w / BRAND.logoRatio);
+  const emailInvoice = async (invoice: InvoiceDetails) => {
+    setFeedback(null);
+    setSendingId(invoice._id);
+    try {
+      const res = await fetch(`/${tenant}/api/email`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invoiceId: invoice._id }),
+      });
+      const result = await res.json();
+      if (!res.ok) {
+        setFeedback({ message: result.error || "Unable to send invoice.", error: true });
+        return;
+      }
+      setFeedback({ message: result.message || "Invoice emailed successfully.", error: false });
+      setRefreshKey(key => key + 1);
+    } catch {
+      setFeedback({ message: "Unable to reach the email service. Please try again.", error: true });
+    } finally {
+      setSendingId(null);
     }
-    doc.setFontSize(20);
-    doc.text("INVOICE", 14, 22);
-    doc.setFontSize(10);
-    doc.text(`Invoice Number: ${invoice.invoiceNumber}`, 14, 30);
-    doc.text(`Date: ${new Date(invoice.date).toLocaleDateString()}`, 14, 35);
-    doc.text(`Bill To: ${invoice.customerId.name}`, 14, 45);
-
-    const tableData = invoice.items.map(item => [
-      item.description,
-      item.quantity,
-      `${CURRENCY_SYMBOL}${item.rate.toFixed(2)}`,
-      `${CURRENCY_SYMBOL}${item.amount.toFixed(2)}`
-    ]);
-
-    autoTable(doc, {
-      startY: 55,
-      head: [['Description', 'Quantity', 'Rate', 'Amount']],
-      body: tableData,
-    });
-
-    const finalY = (doc as any).lastAutoTable.finalY || 150;
-    doc.text(`Total: ${CURRENCY_SYMBOL}${invoice.total.toFixed(2)}`, 14, finalY + 10);
-    doc.save(`Invoice_${invoice.invoiceNumber}.pdf`);
   };
 
   return (
@@ -81,10 +95,30 @@ export default function InvoicesPage() {
           <h1 className="text-2xl font-bold text-gray-900">Invoices</h1>
           <p className="text-gray-500">Create and manage client invoices.</p>
         </div>
-        <InvoiceForm onSuccess={fetchInvoices} />
+        <Button onClick={() => openForm()}>
+          <Plus className="mr-2 h-4 w-4" /> New Invoice
+        </Button>
       </div>
 
-      <div className="bg-white rounded-lg shadow overflow-hidden">
+      {formOpen && (
+        <InvoiceForm
+          invoice={editingInvoice}
+          onClose={() => setFormOpen(false)}
+          onSuccess={() => {
+            setFormOpen(false);
+            setFeedback({ message: editingInvoice ? "Invoice updated successfully." : "Invoice created successfully.", error: false });
+            setRefreshKey(key => key + 1);
+          }}
+        />
+      )}
+      {feedback && (
+        <p role={feedback.error ? "alert" : "status"} className={`rounded-md p-3 text-sm ${feedback.error ? "bg-red-50 text-red-700" : "bg-green-50 text-green-800"}`}>
+          {feedback.message}
+        </p>
+      )}
+      {loadError && <p role="alert" className="text-sm text-red-600">{loadError}</p>}
+
+      <div className="bg-white rounded-lg shadow overflow-x-auto">
         <table className="min-w-full divide-y divide-gray-200">
           <thead className="bg-gray-50">
             <tr>
@@ -97,7 +131,7 @@ export default function InvoicesPage() {
             </tr>
           </thead>
           <tbody className="bg-white divide-y divide-gray-200">
-            {loading ? (
+            {loading || loadedTenant !== tenant ? (
               <tr>
                 <td colSpan={6} className="px-6 py-10 text-center text-gray-500">Loading invoices...</td>
               </tr>
@@ -115,7 +149,7 @@ export default function InvoicesPage() {
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                     {new Date(invoice.date).toLocaleDateString()}
                   </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{invoice.customerId.name}</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{invoice.customerId?.name ?? "Unknown customer"}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                     <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full uppercase ${
                       invoice.status === 'paid' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'
@@ -127,11 +161,14 @@ export default function InvoicesPage() {
                     {formatCurrency(invoice.total)}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium space-x-2">
+                    <Button variant="ghost" size="sm" onClick={() => openForm(invoice)}>
+                      <Pencil className="h-4 w-4 mr-1" /> Edit
+                    </Button>
                     <Button variant="ghost" size="sm" onClick={() => generatePDF(invoice)}>
                       <Download className="h-4 w-4 mr-1" /> PDF
                     </Button>
-                    <Button variant="ghost" size="sm">
-                      <Mail className="h-4 w-4 mr-1" /> Email
+                    <Button variant="ghost" size="sm" disabled={sendingId !== null} onClick={() => emailInvoice(invoice)}>
+                      <Mail className="h-4 w-4 mr-1" /> {sendingId === invoice._id ? "Sending..." : "Email"}
                     </Button>
                   </td>
                 </tr>
