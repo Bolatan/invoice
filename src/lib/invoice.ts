@@ -13,7 +13,7 @@ export interface InvoiceItem extends InvoiceItemInput {
 export interface InvoiceDetails {
   _id: string;
   invoiceNumber: string;
-  customerId: { _id: string; name: string } | null;
+  customerId: { _id: string; name: string; company?: string | null } | null;
   date: string;
   dueDate: string;
   items: InvoiceItem[];

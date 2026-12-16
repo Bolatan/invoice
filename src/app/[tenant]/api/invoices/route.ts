@@ -18,7 +18,7 @@ export async function GET(request: Request, { params }: Context) {
     }
 
     const invoices = await Invoice.find({ organizationId: organization._id })
-      .populate({ path: 'customerId', select: 'name', match: { organizationId: organization._id } })
+      .populate({ path: 'customerId', select: 'name company', match: { organizationId: organization._id } })
       .sort({ createdAt: -1 });
     return NextResponse.json(invoices);
   } catch {

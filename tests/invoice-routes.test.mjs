@@ -24,7 +24,7 @@ const { default: Invoice } = await import('../src/models/Invoice.ts');
 const { default: TaxSetting } = await import('../src/models/TaxSetting.ts');
 const { GET: GET_TAX, PUT: PUT_TAX } = await import('../src/app/[tenant]/api/taxes/route.ts');
 const { default: Customer } = await import('../src/models/Customer.ts');
-const { POST, PUT } = await import('../src/app/[tenant]/api/invoices/route.ts');
+const { GET, POST, PUT } = await import('../src/app/[tenant]/api/invoices/route.ts');
 const { POST: EMAIL } = await import('../src/app/[tenant]/api/email/route.ts');
 
 const organizationId = '507f1f77bcf86cd799439010';
@@ -116,14 +116,14 @@ test('invoice email looks up the saved recipient and updates draft status only a
   });
   t.mock.method(Customer, 'findOne', async query => {
     assert.deepEqual(query, { _id: customerId, organizationId });
-    return { name: 'Customer', email: 'customer@example.invalid' };
+    return { name: 'Customer Contact', company: 'Customer Company Ltd', email: 'customer@example.invalid' };
   });
   const statusUpdate = t.mock.method(Invoice, 'updateOne', async (query, update) => {
     assert.deepEqual(query, { _id: invoiceId, organizationId, status: 'draft' });
     assert.deepEqual(update, { $set: { status: 'sent' } });
   });
 
-  const body = { invoiceId, to: 'wrong@example.invalid', amount: 1, status: 'paid' };
+  const body = { invoiceId, to: 'wrong@example.invalid', amount: 1, status: 'paid', customerCompany: 'Spoofed Company' };
   assert.equal((await EMAIL(request(body), ctx)).status, 503);
   assert.equal(statusUpdate.mock.callCount(), 0);
 
@@ -137,6 +137,11 @@ test('invoice email looks up the saved recipient and updates draft status only a
       assert.equal(message.to, 'customer@example.invalid');
       assert.match(message.text, /300.00/);
       assert.equal(message.attachments[0].content.includes('(PAID)'), record.status === 'paid');
+      assert.ok(message.attachments[0].content.includes('Bill To: Customer Company Ltd'));
+      assert.ok(message.attachments[0].content.includes('9 Bunmitola Adeboye St,'));
+      assert.ok(message.attachments[0].content.includes('Phone: +2348033871450'));
+      assert.ok(!message.attachments[0].content.includes('Customer Contact'));
+      assert.ok(!message.attachments[0].content.includes('Spoofed Company'));
       return { accepted };
     },
   }));
@@ -222,4 +227,22 @@ test('new invoices use the organization tax and edits retain the saved mode and 
   const override = await POST(request({ ...validInvoice, taxMode: 'fixed', taxValue: 10, tax: 999 }), ctx);
   assert.equal(override.status, 201);
   assert.equal((await override.json()).total, 310);
+});
+
+test('invoice list includes the company from the tenant-scoped customer population', async t => {
+  mockOrganization(t);
+  const saved = { ...validInvoice, _id: invoiceId, customerId: { _id: customerId, name: 'Contact', company: 'Company Ltd' } };
+  t.mock.method(Invoice, 'find', query => {
+    assert.deepEqual(query, { organizationId });
+    return { populate: options => {
+      assert.deepEqual(options, { path: 'customerId', select: 'name company', match: { organizationId } });
+      return { sort: async order => {
+        assert.deepEqual(order, { createdAt: -1 });
+        return [saved];
+      } };
+    } };
+  });
+  const response = await GET(new Request('http://localhost/test/api/invoices'), ctx);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), [saved]);
 });
