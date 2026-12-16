@@ -165,7 +165,7 @@ export function InvoiceForm({ invoice, onClose, onSuccess }: InvoiceFormProps) {
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-6 pt-4">
           {invoice?.status === "paid" && (
             <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">
-              This invoice is marked paid. Editing the invoice or its status does not change recorded payments.
+              This invoice is marked paid. Status-confirmed balances update Payments Received; actual recorded receipts remain unchanged.
             </p>
           )}
           <fieldset disabled={isSubmitting} className="space-y-6">
@@ -212,7 +212,7 @@ export function InvoiceForm({ invoice, onClose, onSuccess }: InvoiceFormProps) {
                     ))}
                   </select>
                   {errors.status && <p role="alert" className="text-xs text-red-600">{errors.status.message}</p>}
-                  <p className="text-xs text-gray-500">Changing status manually does not create, reverse or modify a payment.</p>
+                  <p className="text-xs text-gray-500">Marking Paid confirms the remaining balance in Payments Received. Existing receipt records are not changed.</p>
                 </div>
               )}
             </div>

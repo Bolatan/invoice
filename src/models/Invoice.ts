@@ -21,6 +21,8 @@ export interface IInvoice extends Document {
   taxValue?: number;
   total: number;
   status: 'draft' | 'sent' | 'paid' | 'overdue' | 'cancelled';
+  paidAt?: Date;
+  paidSource?: 'manual' | 'payment';
   notes?: string;
   isRecurring: boolean;
   recurringInterval?: 'monthly' | 'weekly' | 'yearly';
@@ -54,6 +56,8 @@ const InvoiceSchema = new Schema<IInvoice>(
       enum: ['draft', 'sent', 'paid', 'overdue', 'cancelled'],
       default: 'draft',
     },
+    paidAt: { type: Date },
+    paidSource: { type: String, enum: ['manual', 'payment'] },
     notes: { type: String },
     isRecurring: { type: Boolean, default: false },
     recurringInterval: { type: String, enum: ['weekly', 'monthly', 'yearly'] },

@@ -25,6 +25,8 @@ const { default: TaxSetting } = await import('../src/models/TaxSetting.ts');
 const { GET: GET_TAX, PUT: PUT_TAX } = await import('../src/app/[tenant]/api/taxes/route.ts');
 const { default: Customer } = await import('../src/models/Customer.ts');
 const { GET, POST, PUT } = await import('../src/app/[tenant]/api/invoices/route.ts');
+const { default: Payment } = await import('../src/models/Payment.ts');
+const { GET: GET_PAYMENT, POST: POST_PAYMENT } = await import('../src/app/[tenant]/api/payments/route.ts');
 const { POST: EMAIL } = await import('../src/app/[tenant]/api/email/route.ts');
 
 const organizationId = '507f1f77bcf86cd799439010';
@@ -245,4 +247,91 @@ test('invoice list includes the company from the tenant-scoped customer populati
   const response = await GET(new Request('http://localhost/test/api/invoices'), ctx);
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), [saved]);
+});
+
+test('status changes persist an explicit payment confirmation and clear it when changed away from paid', async t => {
+  mockOrganization(t);
+  t.mock.method(Customer, 'findOne', async () => ({ _id: customerId }));
+  const record = {
+    _id: invoiceId, status: 'draft',
+    set: fields => Object.assign(record, fields),
+    save: async () => {},
+  };
+  t.mock.method(Invoice, 'findOne', async () => record);
+  const changed = await PUT(request({ ...validInvoice, id: invoiceId, status: 'paid', paidAt: '2000-01-01', paidSource: 'payment' }), ctx);
+  assert.equal(changed.status, 200);
+  assert.equal(record.status, 'paid');
+  assert.equal(record.paidSource, 'manual');
+  assert.ok(record.paidAt instanceof Date);
+  const original = record.paidAt;
+  assert.equal((await PUT(request({ ...validInvoice, id: invoiceId }), ctx)).status, 200);
+  assert.equal(record.paidAt, original);
+  assert.equal((await PUT(request({ ...validInvoice, id: invoiceId, status: 'sent' }), ctx)).status, 200);
+  assert.equal(record.paidAt, undefined);
+  assert.equal(record.paidSource, undefined);
+});
+
+test('Payments Received combines saved receipts with manually confirmed invoices for the same tenant', async t => {
+  mockOrganization(t);
+  const contact = { _id: customerId, name: 'Contact', company: 'Company Ltd' };
+  const savedReceipt = { _id: 'payment-id', paymentNumber: 'PAY-001', customerId: contact,
+    invoiceId: { _id: invoiceId, invoiceNumber: 'INV-001' }, date: new Date('2026-12-12'), amount: 100, paymentMode: 'cash' };
+  const confirmed = { _id: invoiceId, invoiceNumber: 'INV-001', customerId: contact,
+    total: 300, paidSource: 'manual', paidAt: new Date('2026-12-16') };
+  function chain(rows, expectedPopulations) {
+    const query = { select() { return this; }, populate(options) {
+      assert.equal(options.match.organizationId, organizationId);
+      assert.equal(options.path, expectedPopulations.shift());
+      return this;
+    }, lean: async () => { assert.equal(expectedPopulations.length, 0); return rows; } };
+    return query;
+  }
+  t.mock.method(Payment, 'find', query => {
+    assert.deepEqual(query, { organizationId });
+    return chain([savedReceipt], ['customerId', 'invoiceId']);
+  });
+  t.mock.method(Invoice, 'find', query => {
+    assert.deepEqual(query, { organizationId, status: 'paid' });
+    return chain([confirmed], ['customerId']);
+  });
+  const response = await GET_PAYMENT(new Request('http://localhost/test/api/payments'), ctx);
+  assert.equal(response.status, 200);
+  const rows = await response.json();
+  assert.deepEqual(rows.map(row => [row.source, row.amount]), [['invoice_status', 200], ['recorded', 100]]);
+  assert.equal(rows[0].customerId.company, 'Company Ltd');
+  assert.equal(rows[0].invoiceId.invoiceNumber, 'INV-001');
+});
+
+test('recording a partial payment keeps the invoice unpaid until linked receipts cover the total', async t => {
+  mockOrganization(t);
+  t.mock.method(Customer, 'findOne', async () => ({ _id: customerId }));
+  const invoice = { _id: invoiceId, customerId, total: 300, status: 'sent' };
+  t.mock.method(Invoice, 'findOne', async query => {
+    assert.deepEqual(query, { _id: invoiceId, organizationId });
+    return invoice;
+  });
+  const receipts = [];
+  const create = t.mock.method(Payment, 'create', async data => {
+    assert.equal(data.organizationId, organizationId);
+    receipts.push(data);
+    return data;
+  });
+  t.mock.method(Payment, 'find', query => {
+    assert.deepEqual(query, { organizationId, invoiceId });
+    return { select: () => ({ lean: async () => receipts }) };
+  });
+  const update = t.mock.method(Invoice, 'updateOne', async (query, change) => {
+    assert.deepEqual(query, { _id: invoiceId, organizationId, status: { $nin: ['paid', 'cancelled'] } });
+    assert.equal(change.$set.status, 'paid');
+    assert.equal(change.$set.paidSource, 'payment');
+    assert.ok(change.$set.paidAt instanceof Date);
+  });
+  const fields = { paymentNumber: 'PAY-001', customerId, invoiceId, amount: 100, paymentMode: 'cash' };
+  assert.equal((await POST_PAYMENT(request({ ...fields, amount: -1 }), ctx)).status, 400);
+  assert.equal((await POST_PAYMENT(request({ ...fields, customerId: '507f1f77bcf86cd799439099' }), ctx)).status, 400);
+  assert.equal(create.mock.callCount(), 0);
+  assert.equal((await POST_PAYMENT(request(fields), ctx)).status, 201);
+  assert.equal(update.mock.callCount(), 0);
+  assert.equal((await POST_PAYMENT(request({ ...fields, paymentNumber: 'PAY-002', amount: 200 }), ctx)).status, 201);
+  assert.equal(update.mock.callCount(), 1);
 });
