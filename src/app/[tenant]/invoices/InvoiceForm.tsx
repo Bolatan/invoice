@@ -4,7 +4,7 @@ import React, { useState, useEffect, useId } from "react";
 import { useTenant } from "@/components/providers/TenantProvider";
 import { useForm, useFieldArray, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/Dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Trash2 } from "lucide-react";
@@ -115,9 +115,10 @@ export function InvoiceForm({ invoice, onClose, onSuccess }: InvoiceFormProps) {
 
   return (
     <Dialog open onOpenChange={open => { if (!open && !isSubmitting) onClose(); }}>
-      <DialogContent className="sm:max-w-[800px] max-h-[90vh] overflow-y-auto" aria-describedby={undefined}>
+      <DialogContent className="sm:max-w-[800px] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{invoice ? "Edit Invoice" : "Create New Invoice"}</DialogTitle>
+          <DialogDescription>{invoice ? "Update the customer, dates, and invoice items." : "Enter the customer, dates, and invoice items."}</DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-6 pt-4">
           {invoice?.status === "paid" && (

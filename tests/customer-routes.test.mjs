@@ -1,0 +1,171 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import mongoose from 'mongoose';
+
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier.startsWith('@/')) {
+      return next(new URL('../src/' + specifier.slice(2) + '.ts', import.meta.url).href, context);
+    }
+    if (specifier === 'next/server') return next('next/server.js', context);
+    try {
+      return next(specifier, context);
+    } catch (error) {
+      if (specifier.startsWith('.') && !specifier.endsWith('.ts')) return next(specifier + '.ts', context);
+      throw error;
+    }
+  },
+});
+
+const { default: Organization } = await import('../src/models/Organization.ts');
+const { default: Customer } = await import('../src/models/Customer.ts');
+const { POST, GET } = await import('../src/app/[tenant]/api/customers/route.ts');
+const { migrateCustomerEmailIndex } = await import('../src/lib/customer-indexes.ts');
+
+const organizationId = '507f1f77bcf86cd799439010';
+const ctx = { params: Promise.resolve({ tenant: 'test' }) };
+const valid = { name: ' Example Customer ', email: ' Test+Sales@Example.com ', phone: ' ', company: ' Example Ltd ' };
+const request = body => new Request('http://localhost/test/api/customers', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+});
+
+function mockTenant(t) {
+  global.mongoose.conn = mongoose;
+  t.mock.method(Organization, 'findOne', async ({ slug }) => {
+    assert.equal(slug, 'test');
+    return { _id: organizationId };
+  });
+}
+
+test('valid input creates a tenant-scoped customer with normalized contact details', async t => {
+  mockTenant(t);
+  t.mock.method(Customer, 'exists', async query => {
+    assert.equal(query.organizationId, organizationId);
+    assert.equal(query.email.$regex, '^test\\+sales@example\\.com$');
+    return null;
+  });
+  const create = t.mock.method(Customer, 'create', async fields => {
+    assert.deepEqual(fields, {
+      name: 'Example Customer', email: 'test+sales@example.com', phone: '',
+      company: 'Example Ltd', organizationId,
+    });
+    return { _id: 'new-customer', ...fields };
+  });
+  const response = await POST(request({ ...valid, organizationId: 'other', _id: 'injected' }), ctx);
+  assert.equal(response.status, 201);
+  assert.equal((await response.json()).email, 'test+sales@example.com');
+  assert.equal(create.mock.callCount(), 1);
+});
+
+test('invalid input is rejected with a field-level message before database writes', async t => {
+  const create = t.mock.method(Customer, 'create', async () => { throw new Error('Unexpected write'); });
+  const response = await POST(request({ name: '  ', email: 'invalid' }), ctx);
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).field, 'name');
+  assert.equal(create.mock.callCount(), 0);
+});
+
+test('same-tenant duplicate emails return a 409 and prevent another write', async t => {
+  mockTenant(t);
+  t.mock.method(Customer, 'exists', async () => ({ _id: 'existing' }));
+  const create = t.mock.method(Customer, 'create', async () => { throw new Error('Unexpected write'); });
+  const response = await POST(request(valid), ctx);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).field, 'email');
+  assert.equal(create.mock.callCount(), 0);
+});
+
+test('legacy global-email index conflicts provide a migration hint rather than exposing duplicate values', async t => {
+  mockTenant(t);
+  t.mock.method(Customer, 'exists', async () => null);
+  t.mock.method(Customer, 'create', async () => {
+    throw Object.assign(new Error('private duplicate key value'), { code: 11000, keyPattern: { email: 1 } });
+  });
+  const response = await POST(request(valid), ctx);
+  assert.equal(response.status, 409);
+  const result = await response.json();
+  assert.match(result.error, /legacy email index/);
+  assert.doesNotMatch(result.error, /private duplicate key value/);
+});
+
+test('conflicting concurrent insertion is caught by the scoped unique index', async t => {
+  mockTenant(t);
+  t.mock.method(Customer, 'exists', async () => null);
+  t.mock.method(Customer, 'create', async () => {
+    throw Object.assign(new Error('private duplicate key'), { code: 11000, keyPattern: { organizationId: 1, email: 1 } });
+  });
+  const response = await POST(request(valid), ctx);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).field, 'email');
+});
+
+test('database permission failures are not mislabeled as invalid customer input', async t => {
+  mockTenant(t);
+  t.mock.method(Customer, 'exists', async () => null);
+  t.mock.method(Customer, 'create', async () => {
+    throw Object.assign(new Error('private database details'), { code: 13 });
+  });
+  t.mock.method(console, 'error', () => {});
+  const response = await POST(request(valid), ctx);
+  assert.equal(response.status, 503);
+  assert.match((await response.json()).error, /permission/);
+});
+
+test('customer list catches database connection errors and returns a safe response', async t => {
+  global.mongoose.conn = mongoose;
+  t.mock.method(Organization, 'findOne', async () => { throw new Error('private database details'); });
+  t.mock.method(console, 'error', () => {});
+  const response = await GET(new Request('http://localhost/test/api/customers'), ctx);
+  assert.equal(response.status, 500);
+  assert.doesNotMatch((await response.json()).error, /private database details/);
+});
+
+const globalIndex = { name: 'email_1', key: { email: 1 }, unique: true };
+const scopedIndex = { name: 'organizationId_1_email_1', key: { organizationId: 1, email: 1 }, unique: true };
+const otherIndex = { name: 'other_1', key: { other: 1 }, unique: true };
+
+test('legacy index migration previews first, builds tenant index, then drops only the old index', async () => {
+  const indexes = [globalIndex, otherIndex];
+  const calls = [];
+  const collection = {
+    indexes: async () => [...indexes],
+    createIndex: async (key, options) => {
+      assert.deepEqual(key, scopedIndex.key);
+      assert.equal(options.unique, true);
+      calls.push('create');
+      indexes.push(scopedIndex);
+      return scopedIndex.name;
+    },
+    dropIndex: async name => {
+      assert.equal(name, 'email_1');
+      assert.ok(indexes.includes(scopedIndex));
+      calls.push('drop');
+      indexes.splice(indexes.findIndex(index => index.name === name), 1);
+    },
+  };
+  assert.deepEqual(await migrateCustomerEmailIndex(collection), { legacyFound: true, scopedFound: false, applied: false });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await migrateCustomerEmailIndex(collection, true), { legacyFound: true, scopedFound: true, applied: true });
+  assert.deepEqual(calls, ['create', 'drop']);
+  assert.deepEqual(indexes, [otherIndex, scopedIndex]);
+  assert.deepEqual(await migrateCustomerEmailIndex(collection, true), { legacyFound: false, scopedFound: true, applied: false });
+});
+
+test('legacy index migration keeps the old constraint if building a new index fails', async () => {
+  const collection = {
+    indexes: async () => [globalIndex],
+    createIndex: async () => { throw new Error('duplicate existing records'); },
+    dropIndex: async () => { assert.fail('Cannot drop the index on failed creation'); },
+  };
+  await assert.rejects(migrateCustomerEmailIndex(collection, true), /duplicate existing records/);
+});
+
+test('migration refuses to remove a filtered index with the same name', async () => {
+  const collection = {
+    indexes: async () => [{ ...globalIndex, partialFilterExpression: { archived: false } }],
+    createIndex: async () => { assert.fail('Do not alter unrelated indexes'); },
+    dropIndex: async () => { assert.fail('Do not alter unrelated indexes'); },
+  };
+  assert.equal((await migrateCustomerEmailIndex(collection, true)).applied, false);
+});
