@@ -8,6 +8,7 @@ import jsPDF from "jspdf";
 import { BRAND, loadLogoDataUrl } from "@/lib/brand";
 import { formatCurrency } from "@/lib/utils";
 import type { PaymentActivity } from "@/lib/payment-activity";
+import { PaymentDateDialog } from "./PaymentDateDialog";
 
 export default function PaymentsPage() {
   const { tenant } = useTenant();
@@ -122,6 +123,14 @@ export default function PaymentsPage() {
                       <Button variant="ghost" size="sm" onClick={() => generateReceipt(payment)}>
                         <Receipt className="h-4 w-4 mr-1" /> Receipt
                       </Button>
+                    ) : !payment.date && payment.invoiceId ? (
+                      <PaymentDateDialog
+                        tenant={tenant}
+                        invoiceId={payment.invoiceId._id}
+                        invoiceNumber={payment.invoiceId.invoiceNumber}
+                        onSaved={date => setPayments(rows => rows.map(row => row._id === payment._id ? { ...row, date } : row)
+                          .sort((a, b) => (b.date ? Date.parse(b.date) : 0) - (a.date ? Date.parse(a.date) : 0)))}
+                      />
                     ) : <span className="text-xs text-gray-500">Status confirmation</span>}
                   </td>
                 </tr>

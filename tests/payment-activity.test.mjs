@@ -54,3 +54,11 @@ test('only linked receipts reduce the confirmed balance and monthly totals respe
   assert.equal(sumPaymentActivity(rows, new Date('2026-12-01'), new Date('2026-12-16')), 25000);
   assert.equal(sumPaymentActivity(rows, new Date('2027-01-01'), new Date('2027-02-01')), 0);
 });
+
+test('a recovered historical paid date populates the status-confirmation row and reporting period', () => {
+  const historical = { ...invoice, paidSource: undefined, paidAt: '2026-11-15T00:00:00.000Z' };
+  const rows = reconcilePaymentActivity([], [historical]);
+  assert.equal(rows[0].date, historical.paidAt);
+  assert.equal(sumPaymentActivity(rows, new Date('2026-11-01'), new Date('2026-12-01')), historical.total);
+  assert.equal(sumPaymentActivity(rows, new Date('2026-12-01'), new Date('2027-01-01')), 0);
+});
