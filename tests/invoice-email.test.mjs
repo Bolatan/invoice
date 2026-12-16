@@ -18,7 +18,7 @@ registerHooks({
   },
 });
 
-const { createInvoicePdf, invoiceFilename } = await import('../src/lib/invoice-pdf.ts');
+const { createInvoicePdf, createSavedInvoicePdf, invoiceFilename } = await import('../src/lib/invoice-pdf.ts');
 const { INVOICE_LOGO_DATA_URL } = await import('../src/lib/invoice-logo-data.ts');
 const { emailIsConfigured, sendInvoiceEmail } = await import('../src/lib/email.ts');
 
@@ -108,5 +108,18 @@ test('only paid invoices display a PAID stamp in the generated PDF', () => {
     assert.equal(pdf.includes('(PAID)'), status === 'paid', `Paid stamp for ${status}`);
     assert.ok(pdf.includes('/Subtype /Image'), 'Branding remains present');
     assert.ok(pdf.includes('NGN 7500.00'), 'Invoice amounts remain present');
+  }
+});
+
+test('invoice list PDF preview is a PDF blob containing saved customer, logo, tax and paid status', async () => {
+  const saved = { ...invoice, _id: 'invoice-id', customerId: { _id: 'customer-id', name: 'Saved Customer' },
+    taxMode: 'percentage', taxValue: 7.5, tax: 562.5, total: 8062.5, status: 'paid', isRecurring: false };
+  const doc = createSavedInvoicePdf(saved);
+  const preview = doc.output('blob');
+  assert.equal(preview.type, 'application/pdf');
+  const bytes = Buffer.from(await preview.arrayBuffer());
+  assert.deepEqual(bytes, Buffer.from(doc.output('arraybuffer')));
+  for (const content of ['Saved Customer', '/Subtype /Image', '(PAID)', '7.5%', 'NGN 8062.50']) {
+    assert.ok(bytes.includes(content), `Preview includes ${content}`);
   }
 });

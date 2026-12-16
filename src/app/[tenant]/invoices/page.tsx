@@ -4,9 +4,10 @@ import React, { useState, useEffect } from "react";
 import { useTenant } from "@/components/providers/TenantProvider";
 import { Plus, Download, Mail, RefreshCw, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { createInvoicePdf, invoiceFilename } from "@/lib/invoice-pdf";
+import { createSavedInvoicePdf, invoiceFilename } from "@/lib/invoice-pdf";
 import type { InvoiceDetails } from "@/lib/invoice";
 import { InvoiceForm } from "./InvoiceForm";
+import { InvoicePreview } from "./InvoicePreview";
 import { formatCurrency } from "@/lib/utils";
 
 export default function InvoicesPage() {
@@ -53,10 +54,7 @@ export default function InvoicesPage() {
 
   const generatePDF = (invoice: InvoiceDetails) => {
     try {
-      const doc = createInvoicePdf({
-        ...invoice,
-        customerName: invoice.customerId?.name ?? "Unknown customer",
-      });
+      const doc = createSavedInvoicePdf(invoice);
       doc.save(invoiceFilename(invoice.invoiceNumber));
     } catch {
       setFeedback({ message: "Unable to generate the PDF. Please try again.", error: true });
@@ -162,6 +160,7 @@ export default function InvoicesPage() {
                     <Button variant="ghost" size="sm" onClick={() => openForm(invoice)}>
                       <Pencil className="h-4 w-4 mr-1" /> Edit
                     </Button>
+                    <InvoicePreview invoice={invoice} />
                     <Button variant="ghost" size="sm" onClick={() => generatePDF(invoice)}>
                       <Download className="h-4 w-4 mr-1" /> PDF
                     </Button>

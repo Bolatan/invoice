@@ -2,7 +2,7 @@ import { jsPDF } from "jspdf";
 import { autoTable } from "jspdf-autotable";
 import { BRAND } from "./brand";
 import { INVOICE_LOGO_DATA_URL } from "./invoice-logo-data";
-import type { InvoiceItem } from "./invoice";
+import type { InvoiceDetails, InvoiceItem } from "./invoice";
 import type { TaxMode } from "./tax";
 
 export interface PrintableInvoice {
@@ -87,6 +87,14 @@ export function createInvoicePdf(invoice: PrintableInvoice) {
   }
 
   return doc;
+}
+
+// Keep the invoice-list preview and download on exactly the same PDF layout.
+export function createSavedInvoicePdf(invoice: InvoiceDetails) {
+  return createInvoicePdf({
+    ...invoice,
+    customerName: invoice.customerId?.name ?? "Unknown customer",
+  });
 }
 
 export function invoiceFilename(invoiceNumber: string) {
