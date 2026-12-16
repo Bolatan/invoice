@@ -139,3 +139,6 @@ keep their own calculation type, value and actual tax, so future changes to
 the organization default do not change them. Older invoices retain their
 saved fixed tax amounts. PDF and email attachments show the applied
 percentage when relevant.
+
+Invoice PDFs (both downloaded and emailed) display a green **PAID** stamp
+when the saved invoice status is Paid. Other statuses are not stamped.

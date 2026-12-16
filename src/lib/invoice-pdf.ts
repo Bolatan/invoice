@@ -16,6 +16,7 @@ export interface PrintableInvoice {
   taxMode?: TaxMode;
   taxValue?: number;
   total: number;
+  status: string;
   notes?: string;
 }
 
@@ -33,6 +34,24 @@ export function createInvoicePdf(invoice: PrintableInvoice) {
     logoWidth, logoWidth / BRAND.logoRatio, "techtrends-logo", "FAST");
   doc.setFontSize(20);
   doc.text("INVOICE", 14, 22);
+
+  // Only the saved Paid status warrants a paid stamp. Keep it beside the
+  // invoice heading, clear of both the TechTrends logo and invoice details.
+  if (invoice.status === "paid") {
+    doc.saveGraphicsState();
+    doc.setDrawColor(22, 101, 52);
+    doc.setFillColor(240, 253, 244);
+    doc.setLineWidth(0.6);
+    doc.roundedRect(55, 14, 32, 11, 1.5, 1.5, "FD");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(17);
+    doc.setTextColor(22, 101, 52);
+    doc.text("PAID", 71, 21.7, { align: "center" });
+    doc.restoreGraphicsState();
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(0, 0, 0);
+  }
+
   doc.setFontSize(10);
   doc.text([
     `Invoice Number: ${invoice.invoiceNumber}`,

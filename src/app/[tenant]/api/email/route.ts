@@ -50,6 +50,7 @@ export async function POST(
         taxMode: invoice.taxMode,
         taxValue: invoice.taxValue,
         total: invoice.total,
+        status: invoice.status,
         notes: invoice.notes,
       });
     } catch (error) {

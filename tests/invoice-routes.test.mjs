@@ -109,7 +109,7 @@ test('invoice email looks up the saved recipient and updates draft status only a
   });
   for (const name of names) delete process.env[name];
 
-  let record = { ...validInvoice, items: [{ description: 'Service', quantity: 3, rate: 100, amount: 300 }], total: 300, subtotal: 300, tax: 0 };
+  let record = { ...validInvoice, items: [{ description: 'Service', quantity: 3, rate: 100, amount: 300 }], total: 300, subtotal: 300, tax: 0, status: 'draft' };
   t.mock.method(Invoice, 'findOne', async query => {
     assert.deepEqual(query, { _id: invoiceId, organizationId });
     return record;
@@ -123,7 +123,7 @@ test('invoice email looks up the saved recipient and updates draft status only a
     assert.deepEqual(update, { $set: { status: 'sent' } });
   });
 
-  const body = { invoiceId, to: 'wrong@example.invalid', amount: 1 };
+  const body = { invoiceId, to: 'wrong@example.invalid', amount: 1, status: 'paid' };
   assert.equal((await EMAIL(request(body), ctx)).status, 503);
   assert.equal(statusUpdate.mock.callCount(), 0);
 
@@ -136,6 +136,7 @@ test('invoice email looks up the saved recipient and updates draft status only a
     sendMail: async message => {
       assert.equal(message.to, 'customer@example.invalid');
       assert.match(message.text, /300.00/);
+      assert.equal(message.attachments[0].content.includes('(PAID)'), record.status === 'paid');
       return { accepted };
     },
   }));
@@ -152,9 +153,15 @@ test('invoice email looks up the saved recipient and updates draft status only a
   assert.equal((await EMAIL(request(body), ctx)).status, 200);
   assert.equal(statusUpdate.mock.callCount(), 1);
 
+  // The attachment uses the database status, never a caller-supplied status.
+  record.status = 'paid';
+  assert.equal((await EMAIL(request({ ...body, status: 'draft' }), ctx)).status, 200);
+  // The status update remains limited to drafts and cannot demote a paid invoice.
+  assert.equal(statusUpdate.mock.callCount(), 2);
+
   record = null;
   assert.equal((await EMAIL(request(body), ctx)).status, 404);
-  assert.equal(statusUpdate.mock.callCount(), 1);
+  assert.equal(statusUpdate.mock.callCount(), 2);
 });
 
 test('tax API returns tenant defaults and persists validated settings only for that organization', async t => {

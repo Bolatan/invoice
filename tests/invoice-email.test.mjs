@@ -31,6 +31,7 @@ const invoice = {
   subtotal: 7500,
   tax: 0,
   total: 7500,
+  status: 'draft',
   notes: 'Thank you.',
 };
 
@@ -99,4 +100,13 @@ test('invoice PDF shows the saved tax percentage and calculated amounts', () => 
   assert.ok(pdf.includes('7.5%'));
   assert.ok(pdf.includes('NGN 562.50'));
   assert.ok(pdf.includes('NGN 8062.50'));
+});
+
+test('only paid invoices display a PAID stamp in the generated PDF', () => {
+  for (const status of ['draft', 'sent', 'overdue', 'cancelled', 'paid']) {
+    const pdf = Buffer.from(createInvoicePdf({ ...invoice, status }).output('arraybuffer'));
+    assert.equal(pdf.includes('(PAID)'), status === 'paid', `Paid stamp for ${status}`);
+    assert.ok(pdf.includes('/Subtype /Image'), 'Branding remains present');
+    assert.ok(pdf.includes('NGN 7500.00'), 'Invoice amounts remain present');
+  }
 });
