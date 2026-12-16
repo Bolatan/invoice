@@ -1,3 +1,5 @@
+import type { TaxConfig, TaxMode } from "./tax";
+
 export interface InvoiceItemInput {
   description: string;
   quantity: number;
@@ -17,6 +19,8 @@ export interface InvoiceDetails {
   items: InvoiceItem[];
   subtotal: number;
   tax: number;
+  taxMode?: TaxMode;
+  taxValue?: number;
   total: number;
   notes?: string;
   status: string;
@@ -38,7 +42,7 @@ export function calculateLineAmount(quantity: number, rate: number): number {
 }
 
 // Round each line to kobo before adding it to the invoice subtotal.
-export function calculateInvoiceTotals(items: InvoiceItemInput[], tax = 0) {
+export function calculateInvoiceTotals(items: InvoiceItemInput[], tax: number | TaxConfig = 0) {
   const calculatedItems = items.map(({ description, quantity, rate }) => ({
     description,
     quantity,
@@ -46,7 +50,13 @@ export function calculateInvoiceTotals(items: InvoiceItemInput[], tax = 0) {
     amount: calculateLineAmount(quantity, rate),
   }));
   const subtotalCents = calculatedItems.reduce((sum, item) => sum + toCents(item.amount), 0);
-  const taxCents = toCents(tax);
+  const taxAmount = typeof tax === "number" ? tax
+    : !Number.isFinite(tax.taxValue) || tax.taxValue < 0 ? NaN
+    : tax.taxMode === "fixed" ? tax.taxValue
+    : tax.taxMode === "percentage" && tax.taxValue <= 100
+      ? (subtotalCents / 100) * (tax.taxValue / 100)
+      : NaN;
+  const taxCents = toCents(taxAmount);
   const totalCents = subtotalCents + taxCents;
   return {
     items: calculatedItems,

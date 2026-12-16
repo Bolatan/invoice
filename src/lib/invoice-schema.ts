@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { taxModeSchema, taxValueSchema, taxConfigSchema } from "./tax";
 
 export const invoiceStatuses = ["draft", "sent", "paid", "overdue", "cancelled"] as const;
 export const invoiceStatusSchema = z.enum(invoiceStatuses);
@@ -16,11 +17,18 @@ export const invoiceSchema = z.object({
     rate: z.number().min(0, "Rate cannot be negative"),
   })).min(1, "At least one item is required"),
   tax: z.number().min(0, "Tax cannot be negative"),
+  taxMode: taxModeSchema.optional(),
+  taxValue: taxValueSchema.optional(),
   notes: z.string(),
   status: invoiceStatusSchema.optional(),
 }).refine((invoice) => !invoice.isRecurring || !!invoice.recurringInterval, {
   message: "Select a recurring interval",
   path: ["recurringInterval"],
+}).refine(invoice =>
+  (invoice.taxMode === undefined && invoice.taxValue === undefined) ||
+  taxConfigSchema.safeParse({ taxMode: invoice.taxMode, taxValue: invoice.taxValue }).success, {
+  message: "Enter a valid tax amount or percentage between 0 and 100",
+  path: ["taxValue"],
 });
 
 export type InvoiceFormValues = z.infer<typeof invoiceSchema>;

@@ -12,6 +12,7 @@ import {
   CreditCard,
   TrendingDown,
   BarChart3,
+  Percent,
   Settings
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -26,6 +27,7 @@ export function Sidebar() {
     { name: "Customers", href: `/${tenant}/customers`, icon: Users },
     { name: "Proposals", href: `/${tenant}/proposals`, icon: FileText },
     { name: "Invoices", href: `/${tenant}/invoices`, icon: Receipt },
+    { name: "Taxes", href: `/${tenant}/taxes`, icon: Percent },
     { name: "Payments Received", href: `/${tenant}/payments`, icon: CreditCard },
     { name: "Expenses", href: `/${tenant}/expenses`, icon: TrendingDown },
     { name: "Reports", href: `/${tenant}/reports`, icon: BarChart3 },
@@ -46,7 +48,7 @@ export function Sidebar() {
       </div>
       <nav className="flex-1 px-4 space-y-1">
         {navigation.map((item) => {
-          const isActive = pathname === item.href || (item.href !== '/' && pathname?.startsWith(item.href));
+          const isActive = pathname === item.href || (item.href !== `/${tenant}` && pathname?.startsWith(item.href + '/'));
           return (
             <Link
               key={item.name}

@@ -68,6 +68,13 @@ node --test tests/*.test.mjs
 As with the existing tenant APIs, restrict access to trusted authenticated
 users at your deployment boundary; a tenant slug alone is not authentication.
 
+## Invoice PDF branding
+
+Both downloaded and emailed invoice PDFs embed the existing TechTrends logo
+from `public/brand/logo-full.png`, with no runtime image download. If the
+logo is updated, run `node scripts/generate-invoice-logo.mjs` and commit the
+generated module together with the new image.
+
 ## Editing existing records
 
 Choose **Edit** in the Customers list to update a customer's name, email,
@@ -117,3 +124,18 @@ before removing the obsolete index. It does not delete or change any customer
 documents. If the new index cannot be created, the old index remains intact.
 It requires MongoDB permissions to inspect, create, and drop the specific
 index. Do not run broad index synchronization or remove unrelated indexes.
+
+## Tax settings
+
+The **Taxes** module in the sidebar stores each organization's default
+invoice tax. Choose percentage of subtotal or a fixed NGN amount; enter 0
+if no tax should apply. Set the rate or amount appropriate for your business.
+
+New invoices prefill this default. The invoice form allows overriding the
+calculation type and value and shows the calculated tax and total instantly.
+The server derives actual tax from the rounded subtotal (percentage mode)
+or fixed amount rather than accepting a supplied grand total. Saved invoices
+keep their own calculation type, value and actual tax, so future changes to
+the organization default do not change them. Older invoices retain their
+saved fixed tax amounts. PDF and email attachments show the applied
+percentage when relevant.

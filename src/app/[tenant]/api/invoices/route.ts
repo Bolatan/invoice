@@ -4,6 +4,8 @@ import Customer from '@/models/Customer';
 import { getOrganizationBySlug } from '@/lib/tenant';
 import { invoiceSchema, type InvoiceFormValues } from '@/lib/invoice-schema';
 import { calculateInvoiceTotals } from '@/lib/invoice';
+import { getTaxConfig } from '@/lib/tax-settings';
+import { taxConfigSchema } from '@/lib/tax';
 
 type Context = { params: Promise<{ tenant: string }> };
 
@@ -56,10 +58,25 @@ async function saveInvoice(request: Request, { params }: Context, editing: boole
       }
     }
 
-    // Validate editable fields only. Older clients may omit notes and tax.
+    // Explicit invoice tax overrides are allowed; otherwise retain the
+    // invoice's saved calculation or use the organization default for new ones.
+    const taxCandidate = body.taxMode !== undefined || body.taxValue !== undefined
+      ? { taxMode: body.taxMode, taxValue: body.taxValue }
+      : invoice?.taxMode !== undefined && invoice?.taxValue !== undefined
+        ? { taxMode: invoice.taxMode, taxValue: invoice.taxValue }
+        : body.tax !== undefined || invoice
+          ? { taxMode: "fixed", taxValue: body.tax ?? invoice?.tax ?? 0 }
+          : await getTaxConfig(organization._id);
+    const taxConfig = taxConfigSchema.safeParse(taxCandidate);
+    if (!taxConfig.success) {
+      return NextResponse.json({ error: taxConfig.error.issues[0]?.message || 'Invalid invoice tax' }, { status: 400 });
+    }
+
+    // Never trust a submitted tax amount when the calculation mode is supplied.
     const parsed = invoiceSchema.safeParse({
       ...body,
-      tax: body.tax ?? invoice?.tax ?? 0,
+      ...taxConfig.data,
+      tax: 0,
       notes: body.notes ?? invoice?.notes ?? '',
       status: editing ? body.status : undefined,
     });
@@ -74,7 +91,7 @@ async function saveInvoice(request: Request, { params }: Context, editing: boole
     }
 
     // Never trust amounts, subtotal or total supplied by the browser.
-    const totals = calculateInvoiceTotals(data.items, data.tax);
+    const totals = calculateInvoiceTotals(data.items, taxConfig.data);
     if (!Number.isFinite(totals.total)) {
       return NextResponse.json({ error: 'Invoice amount is too large or invalid' }, { status: 400 });
     }
@@ -82,6 +99,7 @@ async function saveInvoice(request: Request, { params }: Context, editing: boole
     const fields = {
       ...data,
       ...totals,
+      ...taxConfig.data,
       recurringInterval: data.isRecurring ? data.recurringInterval : undefined,
       nextOccurrence: data.isRecurring
         ? (invoice?.isRecurring && invoice.recurringInterval === data.recurringInterval && invoice.nextOccurrence

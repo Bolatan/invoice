@@ -4,7 +4,6 @@ import React, { useState, useEffect } from "react";
 import { useTenant } from "@/components/providers/TenantProvider";
 import { Plus, Download, Mail, RefreshCw, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { loadLogoDataUrl } from "@/lib/brand";
 import { createInvoicePdf, invoiceFilename } from "@/lib/invoice-pdf";
 import type { InvoiceDetails } from "@/lib/invoice";
 import { InvoiceForm } from "./InvoiceForm";
@@ -52,13 +51,12 @@ export default function InvoicesPage() {
     setFormOpen(true);
   };
 
-  const generatePDF = async (invoice: InvoiceDetails) => {
+  const generatePDF = (invoice: InvoiceDetails) => {
     try {
-      const logo = await loadLogoDataUrl();
       const doc = createInvoicePdf({
         ...invoice,
         customerName: invoice.customerId?.name ?? "Unknown customer",
-      }, logo);
+      });
       doc.save(invoiceFilename(invoice.invoiceNumber));
     } catch {
       setFeedback({ message: "Unable to generate the PDF. Please try again.", error: true });
