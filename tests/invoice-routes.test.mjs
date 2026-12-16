@@ -1,0 +1,150 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import mongoose from 'mongoose';
+import nodemailer from 'nodemailer';
+
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier.startsWith('@/')) {
+      return next(new URL('../src/' + specifier.slice(2) + '.ts', import.meta.url).href, context);
+    }
+    if (specifier === 'next/server') return next('next/server.js', context);
+    try {
+      return next(specifier, context);
+    } catch (error) {
+      if (specifier.startsWith('.') && !specifier.endsWith('.ts')) return next(specifier + '.ts', context);
+      throw error;
+    }
+  },
+});
+
+const { default: Organization } = await import('../src/models/Organization.ts');
+const { default: Invoice } = await import('../src/models/Invoice.ts');
+const { default: Customer } = await import('../src/models/Customer.ts');
+const { POST, PUT } = await import('../src/app/[tenant]/api/invoices/route.ts');
+const { POST: EMAIL } = await import('../src/app/[tenant]/api/email/route.ts');
+
+const organizationId = '507f1f77bcf86cd799439010';
+const customerId = '507f1f77bcf86cd799439011';
+const invoiceId = '507f1f77bcf86cd799439012';
+const ctx = { params: Promise.resolve({ tenant: 'test' }) };
+const validInvoice = {
+  invoiceNumber: 'INV-001', customerId,
+  date: '2026-12-16', dueDate: '2027-01-15',
+  isRecurring: false,
+  items: [{ description: 'Service', quantity: 3, rate: 100, amount: 1 }],
+  total: 1, subtotal: 1,
+  notes: 'Test',
+};
+
+const request = body => new Request('http://localhost/test/api/invoices', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
+function mockOrganization(t) {
+  // Exercise the route logic without a database connection.
+  global.mongoose.conn = mongoose;
+  t.mock.method(Organization, 'findOne', async ({ slug }) => {
+    assert.equal(slug, 'test');
+    return { _id: organizationId };
+  });
+}
+
+test('create and edit use tenant-scoped queries and recalculate saved totals', async t => {
+  mockOrganization(t);
+  t.mock.method(Customer, 'findOne', async query => {
+    assert.deepEqual(query, { _id: customerId, organizationId });
+    return { _id: customerId };
+  });
+  t.mock.method(Invoice, 'create', async fields => {
+    assert.equal(fields.organizationId, organizationId);
+    assert.equal(fields.status, undefined);
+    return fields;
+  });
+  const created = await POST(request({ ...validInvoice, organizationId: 'other', status: 'paid' }), ctx);
+  assert.equal(created.status, 201);
+  assert.equal((await created.json()).total, 300);
+
+  let edits;
+  const record = {
+    _id: invoiceId, status: 'paid', tax: 12,
+    set: fields => { edits = fields; },
+    save: async () => {},
+  };
+  t.mock.method(Invoice, 'findOne', async query => {
+    assert.deepEqual(query, { _id: invoiceId, organizationId });
+    return record;
+  });
+  const updated = await PUT(request({ ...validInvoice, id: invoiceId, status: 'draft' }), ctx);
+  assert.equal(updated.status, 200);
+  assert.equal(edits.total, 312);
+  assert.equal(edits.items[0].amount, 300);
+  assert.equal(edits.status, undefined);
+  assert.equal(edits.organizationId, undefined);
+  assert.equal(record.status, 'paid');
+  t.mock.method(Invoice, 'findOne', async () => null);
+  assert.equal((await PUT(request({ ...validInvoice, id: invoiceId }), ctx)).status, 404);
+});
+
+test('invoice email looks up the saved recipient and updates draft status only after SMTP acceptance', async t => {
+  mockOrganization(t);
+  const names = ['EMAIL_HOST', 'EMAIL_PORT', 'EMAIL_USER', 'EMAIL_PASS', 'EMAIL_FROM'];
+  const original = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  t.after(() => {
+    for (const name of names) {
+      if (original[name] === undefined) delete process.env[name];
+      else process.env[name] = original[name];
+    }
+  });
+  for (const name of names) delete process.env[name];
+
+  let record = { ...validInvoice, items: [{ description: 'Service', quantity: 3, rate: 100, amount: 300 }], total: 300, subtotal: 300, tax: 0 };
+  t.mock.method(Invoice, 'findOne', async query => {
+    assert.deepEqual(query, { _id: invoiceId, organizationId });
+    return record;
+  });
+  t.mock.method(Customer, 'findOne', async query => {
+    assert.deepEqual(query, { _id: customerId, organizationId });
+    return { name: 'Customer', email: 'customer@example.invalid' };
+  });
+  const statusUpdate = t.mock.method(Invoice, 'updateOne', async (query, update) => {
+    assert.deepEqual(query, { _id: invoiceId, organizationId, status: 'draft' });
+    assert.deepEqual(update, { $set: { status: 'sent' } });
+  });
+
+  const body = { invoiceId, to: 'wrong@example.invalid', amount: 1 };
+  assert.equal((await EMAIL(request(body), ctx)).status, 503);
+  assert.equal(statusUpdate.mock.callCount(), 0);
+
+  Object.assign(process.env, {
+    EMAIL_HOST: 'smtp.example.invalid', EMAIL_PORT: '587',
+    EMAIL_USER: 'sender@example.invalid', EMAIL_PASS: 'test-password',
+  });
+  let accepted = [];
+  t.mock.method(nodemailer, 'createTransport', () => ({
+    sendMail: async message => {
+      assert.equal(message.to, 'customer@example.invalid');
+      assert.match(message.text, /300.00/);
+      return { accepted };
+    },
+  }));
+  const originalError = console.error;
+  console.error = () => {};
+  try {
+    assert.equal((await EMAIL(request(body), ctx)).status, 502);
+  } finally {
+    console.error = originalError;
+  }
+  assert.equal(statusUpdate.mock.callCount(), 0);
+
+  accepted = ['customer@example.invalid'];
+  assert.equal((await EMAIL(request(body), ctx)).status, 200);
+  assert.equal(statusUpdate.mock.callCount(), 1);
+
+  record = null;
+  assert.equal((await EMAIL(request(body), ctx)).status, 404);
+  assert.equal(statusUpdate.mock.callCount(), 1);
+});
