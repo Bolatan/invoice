@@ -5,6 +5,7 @@ import { useTenant } from "@/components/providers/TenantProvider";
 import { Plus, Receipt } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import jsPDF from "jspdf";
+import { BRAND, loadLogoDataUrl } from "@/lib/brand";
 import { formatCurrency, CURRENCY_SYMBOL } from "@/lib/utils";
 
 interface Payment {
@@ -38,8 +39,13 @@ export default function PaymentsPage() {
     }
   };
 
-  const generateReceipt = (payment: Payment) => {
+  const generateReceipt = async (payment: Payment) => {
     const doc = new jsPDF();
+    const logo = await loadLogoDataUrl();
+    if (logo) {
+      const w = 52;
+      doc.addImage(logo, "PNG", 200 - 6 - w, 14, w, w / BRAND.logoRatio);
+    }
 
     doc.setFontSize(20);
     doc.text("PAYMENT RECEIPT", 14, 22);

@@ -7,8 +7,11 @@ import { TenantProvider } from "@/components/providers/TenantProvider";
 const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "Invoicing App",
-  description: "Manage your business finances",
+  title: {
+    default: "Tech Trends Invoicing",
+    template: "%s | Tech Trends",
+  },
+  description: "Invoices, proposals, payments and expenses for Tech Trends",
 };
 
 export default function RootLayout({

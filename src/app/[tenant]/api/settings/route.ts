@@ -19,7 +19,7 @@ export async function GET(
     if (!setting) {
       // Return default settings if none exist yet
       return NextResponse.json({
-        organizationName: 'Invoicing App',
+        organizationName: 'Tech Trends',
         email: 'admin@example.com',
         currency: 'NGN',
       });

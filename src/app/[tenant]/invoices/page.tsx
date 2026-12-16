@@ -6,6 +6,7 @@ import { Plus, Download, Mail, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
+import { BRAND, loadLogoDataUrl } from "@/lib/brand";
 import { InvoiceForm } from "./InvoiceForm";
 import { formatCurrency, CURRENCY_SYMBOL } from "@/lib/utils";
 
@@ -41,8 +42,13 @@ export default function InvoicesPage() {
     }
   };
 
-  const generatePDF = (invoice: Invoice) => {
+  const generatePDF = async (invoice: Invoice) => {
     const doc = new jsPDF();
+    const logo = await loadLogoDataUrl();
+    if (logo) {
+      const w = 52;
+      doc.addImage(logo, "PNG", 210 - 14 - w, 12, w, w / BRAND.logoRatio);
+    }
     doc.setFontSize(20);
     doc.text("INVOICE", 14, 22);
     doc.setFontSize(10);

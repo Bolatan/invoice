@@ -5,6 +5,7 @@ import { useTenant } from "@/components/providers/TenantProvider";
 import { Plus, Download } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import pptxgen from "pptxgenjs";
+import { BRAND } from "@/lib/brand";
 import { ProposalForm } from "./ProposalForm";
 import { formatCurrency, CURRENCY_SYMBOL } from "@/lib/utils";
 
@@ -41,6 +42,7 @@ export default function ProposalsPage() {
   const generatePPTX = (proposal: Proposal) => {
     const pres = new pptxgen();
     const slide = pres.addSlide();
+    slide.addImage({ path: BRAND.logoPath, x: 1, y: 0.3, w: 2.4, h: 2.4 / BRAND.logoRatio });
     slide.addText(proposal.title, { x: 1, y: 1, fontSize: 32, color: "363636" });
     slide.addText(`Proposal Number: ${proposal.proposalNumber}`, { x: 1, y: 2, fontSize: 18 });
     slide.addText(`Client: ${proposal.customerId.name}`, { x: 1, y: 2.5, fontSize: 18 });
