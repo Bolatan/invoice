@@ -29,6 +29,8 @@ function getDefaults(invoice?: InvoiceDetails): InvoiceFormValues {
       customerId: invoice.customerId?._id ?? "",
       date: dateInput(invoice.date),
       dueDate: dateInput(invoice.dueDate),
+      subscriptionStartDate: invoice.subscriptionStartDate ? dateInput(invoice.subscriptionStartDate) : "",
+      subscriptionEndDate: invoice.subscriptionEndDate ? dateInput(invoice.subscriptionEndDate) : "",
       isRecurring: invoice.isRecurring ?? false,
       recurringInterval: invoice.recurringInterval ?? "monthly",
       items: invoice.items.map(({ description, quantity, rate }) => ({ description, quantity, rate })),
@@ -44,6 +46,8 @@ function getDefaults(invoice?: InvoiceDetails): InvoiceFormValues {
     customerId: "",
     date: dateInput(new Date().toISOString()),
     dueDate: dateInput(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()),
+    subscriptionStartDate: "",
+    subscriptionEndDate: "",
     items: [{ description: "", quantity: 1, rate: 0 }],
     isRecurring: false,
     recurringInterval: "monthly",
@@ -200,6 +204,16 @@ export function InvoiceForm({ invoice, onClose, onSuccess }: InvoiceFormProps) {
                 <label htmlFor={`${formId}-due`} className="text-sm font-medium">Due Date</label>
                 <Input id={`${formId}-due`} {...register("dueDate")} type="date" />
                 {errors.dueDate && <p className="text-xs text-red-600">{errors.dueDate.message}</p>}
+              </div>
+              <div className="space-y-2">
+                <label htmlFor={`${formId}-subscription-start`} className="text-sm font-medium">Subscription Start Date <span className="font-normal text-gray-500">(optional)</span></label>
+                <Input id={`${formId}-subscription-start`} {...register("subscriptionStartDate")} type="date" />
+                {errors.subscriptionStartDate && <p role="alert" className="text-xs text-red-600">{errors.subscriptionStartDate.message}</p>}
+              </div>
+              <div className="space-y-2">
+                <label htmlFor={`${formId}-subscription-end`} className="text-sm font-medium">Subscription End Date <span className="font-normal text-gray-500">(optional)</span></label>
+                <Input id={`${formId}-subscription-end`} {...register("subscriptionEndDate")} type="date" />
+                {errors.subscriptionEndDate && <p role="alert" className="text-xs text-red-600">{errors.subscriptionEndDate.message}</p>}
               </div>
               {invoice && (
                 <div className="space-y-2 sm:col-span-2">

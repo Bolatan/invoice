@@ -11,6 +11,8 @@ export interface PrintableInvoice {
   customerCompany?: string | null;
   date: string | Date;
   dueDate: string | Date;
+  subscriptionStartDate?: string | Date | null;
+  subscriptionEndDate?: string | Date | null;
   items: InvoiceItem[];
   subtotal: number;
   tax: number;
@@ -63,6 +65,8 @@ export function createInvoicePdf(invoice: PrintableInvoice) {
     `Date: ${dateLabel(invoice.date)}`,
     `Due Date: ${dateLabel(invoice.dueDate)}`,
     `Bill To: ${company}`,
+    ...(invoice.subscriptionStartDate ? [`Subscription Start Date: ${dateLabel(invoice.subscriptionStartDate)}`] : []),
+    ...(invoice.subscriptionEndDate ? [`Subscription End Date: ${dateLabel(invoice.subscriptionEndDate)}`] : []),
   ].flatMap(line => doc.splitTextToSize(line, 92));
   const billingLineHeight = doc.getLineHeight() / doc.internal.scaleFactor;
   doc.text(billingLines, 14, detailsY);
@@ -73,7 +77,7 @@ export function createInvoicePdf(invoice: PrintableInvoice) {
   const contactLineHeight = doc.getLineHeight() / doc.internal.scaleFactor;
   doc.text(contactLines, rightEdge, detailsY, { align: "right" });
 
-  // Keep itemized charges clear of wrapped invoice numbers or company names.
+  // Keep itemized charges clear of wrapped billing details and optional dates.
   const headerBottom = detailsY + Math.max(
     (billingLines.length - 1) * billingLineHeight,
     (contactLines.length - 1) * contactLineHeight,

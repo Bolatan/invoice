@@ -111,7 +111,8 @@ test('invoice email looks up the saved recipient and updates draft status only a
   });
   for (const name of names) delete process.env[name];
 
-  let record = { ...validInvoice, items: [{ description: 'Service', quantity: 3, rate: 100, amount: 300 }], total: 300, subtotal: 300, tax: 0, status: 'draft' };
+  let record = { ...validInvoice, items: [{ description: 'Service', quantity: 3, rate: 100, amount: 300 }], total: 300, subtotal: 300, tax: 0, status: 'draft',
+    subscriptionStartDate: new Date('2026-12-16'), subscriptionEndDate: new Date('2027-12-15') };
   t.mock.method(Invoice, 'findOne', async query => {
     assert.deepEqual(query, { _id: invoiceId, organizationId });
     return record;
@@ -125,7 +126,7 @@ test('invoice email looks up the saved recipient and updates draft status only a
     assert.deepEqual(update, { $set: { status: 'sent' } });
   });
 
-  const body = { invoiceId, to: 'wrong@example.invalid', amount: 1, status: 'paid', customerCompany: 'Spoofed Company' };
+  const body = { invoiceId, to: 'wrong@example.invalid', amount: 1, status: 'paid', customerCompany: 'Spoofed Company', subscriptionStartDate: '2000-01-01' };
   assert.equal((await EMAIL(request(body), ctx)).status, 503);
   assert.equal(statusUpdate.mock.callCount(), 0);
 
@@ -144,6 +145,9 @@ test('invoice email looks up the saved recipient and updates draft status only a
       assert.ok(message.attachments[0].content.includes('Phone: +2348033871450'));
       assert.ok(!message.attachments[0].content.includes('Customer Contact'));
       assert.ok(!message.attachments[0].content.includes('Spoofed Company'));
+      assert.ok(message.attachments[0].content.includes('Subscription Start Date: 2026-12-16'));
+      assert.ok(message.attachments[0].content.includes('Subscription End Date: 2027-12-15'));
+      assert.ok(!message.attachments[0].content.includes('2000-01-01'));
       return { accepted };
     },
   }));
@@ -334,4 +338,38 @@ test('recording a partial payment keeps the invoice unpaid until linked receipts
   assert.equal(update.mock.callCount(), 0);
   assert.equal((await POST_PAYMENT(request({ ...fields, paymentNumber: 'PAY-002', amount: 200 }), ctx)).status, 201);
   assert.equal(update.mock.callCount(), 1);
+});
+
+test('subscription dates are saved on create and edit, preserved when omitted and cleared explicitly', async t => {
+  mockOrganization(t);
+  t.mock.method(Customer, 'findOne', async () => ({ _id: customerId }));
+  t.mock.method(Invoice, 'create', async fields => fields);
+  const period = { subscriptionStartDate: '2026-12-16', subscriptionEndDate: '2027-12-15' };
+  const created = await POST(request({ ...validInvoice, ...period }), ctx);
+  assert.equal(created.status, 201);
+  const saved = await created.json();
+  assert.equal(saved.subscriptionStartDate, '2026-12-16T00:00:00.000Z');
+  assert.equal(saved.subscriptionEndDate, '2027-12-15T00:00:00.000Z');
+  assert.equal(saved.total, 300);
+  const record = { ...saved, _id: invoiceId, status: 'draft',
+    set: fields => Object.assign(record, fields), save: async () => {} };
+  t.mock.method(Invoice, 'findOne', async query => {
+    assert.deepEqual(query, { _id: invoiceId, organizationId });
+    return record;
+  });
+  const update = payload => PUT(request({ ...validInvoice, id: invoiceId, ...payload }), ctx);
+  assert.equal((await update({})).status, 200);
+  assert.equal(record.subscriptionStartDate.toISOString(), '2026-12-16T00:00:00.000Z');
+  assert.equal(record.subscriptionEndDate.toISOString(), '2027-12-15T00:00:00.000Z');
+  assert.equal((await update({ subscriptionEndDate: '2026-12-15' })).status, 400);
+  assert.equal(record.subscriptionEndDate.toISOString(), '2027-12-15T00:00:00.000Z');
+  assert.equal((await update({ subscriptionStartDate: '', subscriptionEndDate: '2027-01-01' })).status, 200);
+  assert.equal(record.subscriptionStartDate, undefined);
+  assert.equal(record.subscriptionEndDate.toISOString(), '2027-01-01T00:00:00.000Z');
+  assert.equal((await update({ subscriptionEndDate: null })).status, 200);
+  assert.equal(record.subscriptionEndDate, undefined);
+  const without = await POST(request(validInvoice), ctx);
+  const withoutDates = await without.json();
+  assert.equal(withoutDates.subscriptionStartDate, undefined);
+  assert.equal(withoutDates.subscriptionEndDate, undefined);
 });

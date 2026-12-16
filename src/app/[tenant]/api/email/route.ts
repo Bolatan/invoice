@@ -45,6 +45,8 @@ export async function POST(
         customerCompany: customer.company,
         date: invoice.date,
         dueDate: invoice.dueDate,
+        subscriptionStartDate: invoice.subscriptionStartDate,
+        subscriptionEndDate: invoice.subscriptionEndDate,
         items: invoice.items,
         subtotal: invoice.subtotal,
         tax: invoice.tax ?? 0,

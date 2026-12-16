@@ -14,6 +14,8 @@ export interface IInvoice extends Document {
   customerId: mongoose.Types.ObjectId;
   date: Date;
   dueDate: Date;
+  subscriptionStartDate?: Date;
+  subscriptionEndDate?: Date;
   items: IInvoiceItem[];
   subtotal: number;
   tax: number;
@@ -38,6 +40,8 @@ const InvoiceSchema = new Schema<IInvoice>(
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer', required: true },
     date: { type: Date, default: Date.now },
     dueDate: { type: Date, required: true },
+    subscriptionStartDate: { type: Date },
+    subscriptionEndDate: { type: Date },
     items: [
       {
         description: { type: String, required: true },
