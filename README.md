@@ -163,8 +163,10 @@ with the invoice number and customer, separate from actual recorded receipts.
 Linked receipt amounts reduce the status-confirmed balance, so the same money
 is not counted twice. Reverting the invoice status removes its confirmation
 but preserves recorded receipts. A status confirmation does not invent a
-payment method, reference or receipt number. Dashboard and revenue reports
-use the same reconciliation, counting dated activity in the appropriate month.
+payment method, reference or receipt number. The dashboard **Payments Received**
+card totals every reconciled row in the Payments Received module, including
+older and undated payments. Monthly revenue charts and reports still group
+dated activity in the appropriate month.
 
 Existing paid invoices with no linked receipts appear as undated status
 confirmations. Older paid invoices with partial linked receipts are ambiguous

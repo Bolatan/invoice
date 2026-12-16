@@ -66,6 +66,11 @@ export function reconcilePaymentActivity(recorded: PaymentActivity[], paidInvoic
   );
 }
 
+/** All amounts shown in Payments Received, regardless of their date. */
+export function sumAllPaymentActivity(payments: PaymentActivity[]): number {
+  return payments.reduce((total, payment) => total + paymentCents(payment.amount), 0) / 100;
+}
+
 /** Undated legacy confirmations are visible in Payments Received but not put in an invented reporting month. */
 export function sumPaymentActivity(payments: PaymentActivity[], start: Date, end: Date): number {
   return payments.reduce((total, payment) => {
