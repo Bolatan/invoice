@@ -105,3 +105,18 @@ test('tax settings validate percentage, fixed values, and paired invoice fields'
     assert.equal(invoiceSchema.safeParse({ ...validInvoice, ...config }).success, false);
   }
 });
+
+test('subscription start and end are independent optional calendar dates with chronological validation', async () => {
+  const { invoiceSchema } = await import('../src/lib/invoice-schema.ts');
+  for (const dates of [{}, { subscriptionStartDate: '' }, { subscriptionEndDate: null },
+    { subscriptionStartDate: '2026-12-16' }, { subscriptionEndDate: '2027-12-15' },
+    { subscriptionStartDate: '2026-12-16', subscriptionEndDate: '2026-12-16' },
+    { subscriptionStartDate: '2026-12-16', subscriptionEndDate: '2027-12-15' }]) {
+    assert.equal(invoiceSchema.safeParse({ ...validInvoice, ...dates }).success, true);
+  }
+  for (const dates of [{ subscriptionStartDate: '2026-02-30' }, { subscriptionEndDate: 'tomorrow' },
+    { subscriptionStartDate: '2026-12-16T10:00:00Z' },
+    { subscriptionStartDate: '2027-01-01', subscriptionEndDate: '2026-12-31' }]) {
+    assert.equal(invoiceSchema.safeParse({ ...validInvoice, ...dates }).success, false);
+  }
+});

@@ -16,6 +16,8 @@ export interface InvoiceDetails {
   customerId: { _id: string; name: string; company?: string | null } | null;
   date: string;
   dueDate: string;
+  subscriptionStartDate?: string | null;
+  subscriptionEndDate?: string | null;
   items: InvoiceItem[];
   subtotal: number;
   tax: number;

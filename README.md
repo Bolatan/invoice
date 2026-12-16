@@ -173,3 +173,12 @@ receipts are counted until an explicit new Paid confirmation is made.
 The date of an old status confirmation is not fabricated or assigned to a
 reporting period. Recording a new linked payment marks the invoice Paid only
 when cumulative receipts meet its total.
+
+## Subscription dates
+
+Create or edit an invoice to enter either or both optional Subscription Start
+Date and Subscription End Date fields. When both are entered, the end date
+must be on or after the start date. Clearing a date removes it from the saved
+invoice. Provided dates appear on the preview, downloaded PDF and emailed PDF;
+unused dates are omitted. The subscription period is informational and does
+not change recurring invoice schedules, totals or payment status.

@@ -26,6 +26,9 @@ export async function GET(request: Request, { params }: Context) {
   }
 }
 
+// Normalize saved UTC date values to the calendar date accepted by the form.
+const savedDate = (value?: Date | string | null) => value ? new Date(value).toISOString().slice(0, 10) : undefined;
+
 function nextOccurrence(interval: InvoiceFormValues['recurringInterval']) {
   const date = new Date();
   if (interval === 'monthly') date.setMonth(date.getMonth() + 1);
@@ -78,6 +81,9 @@ async function saveInvoice(request: Request, { params }: Context, editing: boole
       ...taxConfig.data,
       tax: 0,
       notes: body.notes ?? invoice?.notes ?? '',
+      // Older clients omit these fields; explicit blank/null values clear them.
+      subscriptionStartDate: body.subscriptionStartDate === undefined ? savedDate(invoice?.subscriptionStartDate) : body.subscriptionStartDate,
+      subscriptionEndDate: body.subscriptionEndDate === undefined ? savedDate(invoice?.subscriptionEndDate) : body.subscriptionEndDate,
       status: editing ? body.status : undefined,
     });
     if (!parsed.success) {
@@ -100,6 +106,8 @@ async function saveInvoice(request: Request, { params }: Context, editing: boole
       ...data,
       ...totals,
       ...taxConfig.data,
+      subscriptionStartDate: data.subscriptionStartDate ? new Date(data.subscriptionStartDate) : undefined,
+      subscriptionEndDate: data.subscriptionEndDate ? new Date(data.subscriptionEndDate) : undefined,
       recurringInterval: data.isRecurring ? data.recurringInterval : undefined,
       nextOccurrence: data.isRecurring
         ? (invoice?.isRecurring && invoice.recurringInterval === data.recurringInterval && invoice.nextOccurrence

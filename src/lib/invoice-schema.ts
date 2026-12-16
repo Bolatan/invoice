@@ -4,11 +4,15 @@ import { taxModeSchema, taxValueSchema, taxConfigSchema } from "./tax";
 export const invoiceStatuses = ["draft", "sent", "paid", "overdue", "cancelled"] as const;
 export const invoiceStatusSchema = z.enum(invoiceStatuses);
 
+const optionalSubscriptionDate = z.union([z.iso.date(), z.literal(""), z.null()]).optional();
+
 export const invoiceSchema = z.object({
   invoiceNumber: z.string().trim().min(1, "Invoice number is required"),
   customerId: z.string().regex(/^[a-f\d]{24}$/i, "Select a customer"),
   date: z.iso.date(),
   dueDate: z.iso.date(),
+  subscriptionStartDate: optionalSubscriptionDate,
+  subscriptionEndDate: optionalSubscriptionDate,
   isRecurring: z.boolean(),
   recurringInterval: z.enum(["weekly", "monthly", "yearly"]).optional(),
   items: z.array(z.object({
@@ -21,6 +25,10 @@ export const invoiceSchema = z.object({
   taxValue: taxValueSchema.optional(),
   notes: z.string(),
   status: invoiceStatusSchema.optional(),
+}).refine(invoice => !invoice.subscriptionStartDate || !invoice.subscriptionEndDate ||
+  invoice.subscriptionEndDate >= invoice.subscriptionStartDate, {
+  message: "Subscription end date cannot be before the start date",
+  path: ["subscriptionEndDate"],
 }).refine((invoice) => !invoice.isRecurring || !!invoice.recurringInterval, {
   message: "Select a recurring interval",
   path: ["recurringInterval"],

@@ -119,13 +119,14 @@ test('only paid invoices display a PAID stamp in the generated PDF', () => {
 
 test('invoice list PDF preview is a PDF blob containing saved customer, logo, tax and paid status', async () => {
   const saved = { ...invoice, _id: 'invoice-id', customerId: { _id: 'customer-id', name: 'Saved Customer', company: 'Saved Company Ltd' },
-    taxMode: 'percentage', taxValue: 7.5, tax: 562.5, total: 8062.5, status: 'paid', isRecurring: false };
+    taxMode: 'percentage', taxValue: 7.5, tax: 562.5, total: 8062.5, status: 'paid', isRecurring: false,
+    subscriptionStartDate: '2026-12-16T00:00:00.000Z', subscriptionEndDate: '2027-12-15T00:00:00.000Z' };
   const doc = createSavedInvoicePdf(saved);
   const preview = doc.output('blob');
   assert.equal(preview.type, 'application/pdf');
   const bytes = Buffer.from(await preview.arrayBuffer());
   assert.deepEqual(bytes, Buffer.from(doc.output('arraybuffer')));
-  for (const content of ['Bill To: Saved Company Ltd', '/Subtype /Image', '(PAID)', '7.5%', 'NGN 8062.50', '9 Bunmitola Adeboye St,', 'Oke-Afa, Isolo', 'Phone: +2348033871450']) {
+  for (const content of ['Bill To: Saved Company Ltd', '/Subtype /Image', '(PAID)', '7.5%', 'NGN 8062.50', '9 Bunmitola Adeboye St,', 'Oke-Afa, Isolo', 'Phone: +2348033871450', 'Subscription Start Date: 2026-12-16', 'Subscription End Date: 2027-12-15']) {
     assert.ok(bytes.includes(content), `Preview includes ${content}`);
   }
 });
@@ -146,4 +147,17 @@ test('long company names wrap without omitting any words', () => {
   assert.ok(pdf.includes('International Engineering Infrastructure'));
   assert.ok(pdf.includes('Technology Services Limited'));
   assert.ok(pdf.includes('Sample service'));
+});
+
+test('subscription dates appear only when supplied in the invoice PDF', () => {
+  for (const [start, end] of [[undefined, undefined], ['', null], ['2026-12-16', undefined],
+    [undefined, new Date('2027-12-15')], ['2026-12-16', '2027-12-15']]) {
+    const pdf = Buffer.from(createInvoicePdf({ ...invoice, subscriptionStartDate: start, subscriptionEndDate: end }).output('arraybuffer'));
+    assert.equal(pdf.includes('Subscription Start Date: 2026-12-16'), !!start);
+    assert.equal(pdf.includes('Subscription End Date: 2027-12-15'), !!end);
+    assert.equal(pdf.includes('Subscription Start Date:'), !!start);
+    assert.equal(pdf.includes('Subscription End Date:'), !!end);
+    assert.ok(pdf.includes('Bill To: Test Company Ltd'));
+    assert.ok(pdf.includes('Sample service'));
+  }
 });
