@@ -41,7 +41,8 @@ interface InvoiceFormProps {
 export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
   const { tenant } = useTenant();
   const [open, setOpen] = React.useState(false);
-  const [customers, setCustomers] = useState<any[]>([]);
+  const [customers, setCustomers] = useState<Array<{ _id: string; name: string }>>([]);
+  const [submitError, setSubmitError] = useState("");
 
   const {
     register,
@@ -50,7 +51,7 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
     reset,
     watch,
     setValue,
-    formState: { errors, isSubmitting }
+    formState: { isSubmitting }
   } = useForm<InvoiceFormValues>({
     resolver: zodResolver(invoiceSchema),
     defaultValues: {
@@ -82,9 +83,10 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
     });
   }, [items, setValue]);
 
-  const onSubmit = async (data: any) => {
+  const onSubmit = async (data: InvoiceFormValues) => {
+    setSubmitError("");
     try {
-      const subtotal = data.items.reduce((acc: number, item: any) => acc + item.amount, 0);
+      const subtotal = data.items.reduce((acc, item) => acc + item.amount, 0);
       const total = subtotal; // Simplified
 
       const res = await fetch(`/${tenant}/api/invoices`, {
@@ -93,13 +95,18 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
         body: JSON.stringify({ ...data, subtotal, total }),
       });
 
-      if (res.ok) {
-        reset();
-        setOpen(false);
-        onSuccess();
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setSubmitError(result.error || "Unable to create invoice. Please check the details and try again.");
+        return;
       }
+
+      reset();
+      setOpen(false);
+      onSuccess();
     } catch (error) {
       console.error("Failed to create invoice", error);
+      setSubmitError("Unable to reach the server. Please try again.");
     }
   };
 
@@ -190,6 +197,9 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
             ))}
           </div>
 
+          {submitError && (
+            <p role="alert" className="text-sm text-red-600">{submitError}</p>
+          )}
           <div className="flex justify-end space-x-2 pt-4">
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
             <Button type="submit" disabled={isSubmitting}>

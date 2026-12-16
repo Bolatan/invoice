@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import Invoice from '@/models/Invoice';
+import Customer from '@/models/Customer';
 import { getOrganizationBySlug } from '@/lib/tenant';
 
 export async function GET(
@@ -17,7 +18,7 @@ export async function GET(
   try {
     const invoices = await Invoice.find({ organizationId: organization._id }).populate('customerId', 'name').sort({ createdAt: -1 });
     return NextResponse.json(invoices);
-  } catch (error) {
+  } catch {
     return NextResponse.json({ error: 'Failed to fetch invoices' }, { status: 500 });
   }
 }
@@ -37,7 +38,6 @@ export async function POST(
     const body = await request.json();
 
     // Verify customer belongs to this organization
-    const Customer = (await import('@/models/Customer')).default;
     const customer = await Customer.findOne({ _id: body.customerId, organizationId: organization._id });
     if (!customer) {
       return NextResponse.json({ error: 'Invalid customer for this organization' }, { status: 400 });
@@ -54,7 +54,8 @@ export async function POST(
 
     const invoice = await Invoice.create({ ...body, organizationId: organization._id });
     return NextResponse.json(invoice, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 400 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Invalid invoice data';
+    return NextResponse.json({ error: message }, { status: 400 });
   }
 }
