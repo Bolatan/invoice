@@ -29,7 +29,8 @@ function isTenantEmailIndex(index: CustomerIndex) {
 
 // The old customer model used a global unique email_1 index. MongoDB does
 // not delete indexes when they are removed from Mongoose schema definitions.
-// Keep this migration explicit, never run a schema change from a public API.
+// The same narrowly scoped migration is used for confirmed legacy conflicts
+// and by the administrator’s dry-run-first migration script.
 export async function migrateCustomerEmailIndex(collection: CustomerIndexCollection, apply = false) {
   const indexes = await collection.indexes();
   const legacy = indexes.find(isLegacyEmailIndex);
@@ -55,7 +56,20 @@ export async function migrateCustomerEmailIndex(collection: CustomerIndexCollect
     throw new Error("The tenant email index could not be verified; no legacy index was removed.");
   }
   if (verified.some(isLegacyEmailIndex)) {
-    await collection.dropIndex("email_1");
+    try {
+      await collection.dropIndex("email_1");
+    } catch (error) {
+      // Another request may have completed the migration after verification.
+      // Only tolerate a missing index; confirm the final state below.
+      if (typeof error !== "object" || error === null || !("code" in error) || error.code !== 27) {
+        throw error;
+      }
+    }
+  }
+
+  const final = await collection.indexes();
+  if (!final.some(isTenantEmailIndex) || final.some(isLegacyEmailIndex)) {
+    throw new Error("Customer email index migration could not be verified.");
   }
   return { legacyFound: true, scopedFound: true, applied: true };
 }

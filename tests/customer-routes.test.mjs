@@ -76,17 +76,129 @@ test('same-tenant duplicate emails return a 409 and prevent another write', asyn
   assert.equal(create.mock.callCount(), 0);
 });
 
-test('legacy global-email index conflicts provide a migration hint rather than exposing duplicate values', async t => {
+function mockIndexCollection(t, initialIndexes, options = {}) {
+  const indexes = [...initialIndexes];
+  const calls = [];
+  t.mock.method(Customer.collection, 'indexes', async () => [...indexes]);
+  t.mock.method(Customer.collection, 'createIndex', async (key, config) => {
+    calls.push('create');
+    assert.deepEqual(key, scopedIndex.key);
+    assert.equal(config.unique, true);
+    if (options.createError) throw options.createError;
+    indexes.push(scopedIndex);
+    return scopedIndex.name;
+  });
+  t.mock.method(Customer.collection, 'dropIndex', async name => {
+    calls.push('drop');
+    assert.equal(name, 'email_1');
+    assert.ok(indexes.some(index => index.name === scopedIndex.name));
+    indexes.splice(indexes.findIndex(index => index.name === name), 1);
+  });
+  return { indexes, calls };
+}
+
+function enableAutoRepair(t, enabled = true) {
+  const original = process.env.CUSTOMER_EMAIL_INDEX_AUTO_REPAIR;
+  process.env.CUSTOMER_EMAIL_INDEX_AUTO_REPAIR = String(enabled);
+  t.after(() => {
+    if (original === undefined) delete process.env.CUSTOMER_EMAIL_INDEX_AUTO_REPAIR;
+    else process.env.CUSTOMER_EMAIL_INDEX_AUTO_REPAIR = original;
+  });
+}
+
+const legacyConflict = () => Object.assign(new Error('private duplicate key value'), {
+  code: 11000, keyPattern: { email: 1 },
+});
+
+test('confirmed legacy email index is repaired and registration is retried successfully', async t => {
+  enableAutoRepair(t);
   mockTenant(t);
   t.mock.method(Customer, 'exists', async () => null);
-  t.mock.method(Customer, 'create', async () => {
-    throw Object.assign(new Error('private duplicate key value'), { code: 11000, keyPattern: { email: 1 } });
+  const { indexes, calls } = mockIndexCollection(t, [globalIndex, otherIndex]);
+  let attempts = 0;
+  const create = t.mock.method(Customer, 'create', async fields => {
+    attempts++;
+    assert.equal(fields.organizationId, organizationId);
+    if (attempts === 1) throw legacyConflict();
+    return { _id: 'new-customer', ...fields };
   });
   const response = await POST(request(valid), ctx);
-  assert.equal(response.status, 409);
+  assert.equal(response.status, 201);
+  assert.equal((await response.json()).email, 'test+sales@example.com');
+  assert.equal(create.mock.callCount(), 2);
+  assert.deepEqual(calls, ['create', 'drop']);
+  assert.deepEqual(indexes, [otherIndex, scopedIndex]);
+});
+
+test('repair uses the existing scoped unique index if already built', async t => {
+  enableAutoRepair(t);
+  mockTenant(t);
+  t.mock.method(Customer, 'exists', async () => null);
+  const { calls } = mockIndexCollection(t, [globalIndex, scopedIndex]);
+  let attempts = 0;
+  t.mock.method(Customer, 'create', async fields => {
+    if (++attempts === 1) throw legacyConflict();
+    return fields;
+  });
+  assert.equal((await POST(request(valid), ctx)).status, 201);
+  assert.deepEqual(calls, ['drop']);
+});
+
+test('repair fails safely when database permissions prevent building a replacement', async t => {
+  enableAutoRepair(t);
+  mockTenant(t);
+  t.mock.method(Customer, 'exists', async () => null);
+  const { indexes, calls } = mockIndexCollection(t, [globalIndex], {
+    createError: Object.assign(new Error('private database error'), { code: 13 }),
+  });
+  const create = t.mock.method(Customer, 'create', async () => { throw legacyConflict(); });
+  t.mock.method(console, 'error', () => {});
+  const response = await POST(request(valid), ctx);
+  assert.equal(response.status, 503);
   const result = await response.json();
-  assert.match(result.error, /legacy email index/);
-  assert.doesNotMatch(result.error, /private duplicate key value/);
+  assert.equal(result.code, 'LEGACY_CUSTOMER_EMAIL_INDEX');
+  assert.doesNotMatch(result.error, /private duplicate key value|private database error/);
+  assert.deepEqual(calls, ['create']);
+  assert.deepEqual(indexes, [globalIndex]);
+  assert.equal(create.mock.callCount(), 1);
+});
+
+test('an unrelated global email constraint is never removed or repeatedly retried', async t => {
+  enableAutoRepair(t);
+  mockTenant(t);
+  t.mock.method(Customer, 'exists', async () => null);
+  const unrelated = { ...globalIndex, name: 'custom_email_unique' };
+  const { indexes, calls } = mockIndexCollection(t, [unrelated, scopedIndex]);
+  const create = t.mock.method(Customer, 'create', async () => { throw legacyConflict(); });
+  const response = await POST(request(valid), ctx);
+  assert.equal(response.status, 409);
+  assert.equal(create.mock.callCount(), 2);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(indexes, [unrelated, scopedIndex]);
+});
+
+test('shared-database opt-out never inspects or modifies indexes', async t => {
+  enableAutoRepair(t, false);
+  mockTenant(t);
+  t.mock.method(Customer, 'exists', async () => null);
+  const inspect = t.mock.method(Customer.collection, 'indexes', async () => { assert.fail('Unexpected migration'); });
+  const create = t.mock.method(Customer, 'create', async () => { throw legacyConflict(); });
+  assert.equal((await POST(request(valid), ctx)).status, 409);
+  assert.equal(inspect.mock.callCount(), 0);
+  assert.equal(create.mock.callCount(), 1);
+});
+
+test('a same-tenant duplicate discovered during the failed insert does not trigger index repair', async t => {
+  enableAutoRepair(t);
+  mockTenant(t);
+  let checks = 0;
+  t.mock.method(Customer, 'exists', async () => ++checks === 1 ? null : { _id: 'existing' });
+  const inspect = t.mock.method(Customer.collection, 'indexes', async () => { assert.fail('Unexpected migration'); });
+  t.mock.method(Customer, 'create', async () => { throw legacyConflict(); });
+  const response = await POST(request(valid), ctx);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).field, 'email');
+  assert.equal(inspect.mock.callCount(), 0);
 });
 
 test('conflicting concurrent insertion is caught by the scoped unique index', async t => {
@@ -168,4 +280,26 @@ test('migration refuses to remove a filtered index with the same name', async ()
     dropIndex: async () => { assert.fail('Do not alter unrelated indexes'); },
   };
   assert.equal((await migrateCustomerEmailIndex(collection, true)).applied, false);
+});
+
+test('concurrent migration tolerates index-not-found only after verifying final constraints', async () => {
+  let indexes = [globalIndex, scopedIndex];
+  const collection = {
+    indexes: async () => [...indexes],
+    createIndex: async () => assert.fail('Already built'),
+    dropIndex: async () => {
+      indexes = [scopedIndex];
+      throw Object.assign(new Error('Already dropped'), { code: 27 });
+    },
+  };
+  assert.deepEqual(await migrateCustomerEmailIndex(collection, true), { legacyFound: true, scopedFound: true, applied: true });
+});
+
+test('migration refuses success when the legacy index remains after attempted removal', async () => {
+  const collection = {
+    indexes: async () => [globalIndex, scopedIndex],
+    createIndex: async () => assert.fail('Already built'),
+    dropIndex: async () => { throw Object.assign(new Error('Not found'), { code: 27 }); },
+  };
+  await assert.rejects(migrateCustomerEmailIndex(collection, true), /could not be verified/);
 });

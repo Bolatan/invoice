@@ -75,10 +75,20 @@ without clearing unsaved details. The customer list refreshes after successful
 creation. Email addresses are trimmed and normalized to lowercase; email
 uniqueness is scoped to the organization.
 
-If registration reports a **legacy email index**, the database may still have
-the original single-tenant unique `email_1` index. Mongoose does not remove
-old indexes when a schema is changed. With Node.js 22.18+ and `MONGODB_URI`
-set to the **invoice application's database**, inspect it first:
+The original single-tenant schema created a global unique `email_1` index.
+Mongoose does not remove old indexes when a schema is changed. If a registration
+fails specifically because of that legacy constraint (and no customer in the
+current organization already has the email), the API now attempts the targeted
+index repair and retries registration once. No customer documents are modified.
+
+Use a dedicated invoice application database. If the customers collection is
+shared with another application that requires globally unique emails, set
+`CUSTOMER_EMAIL_INDEX_AUTO_REPAIR=false` before deploying; do not migrate until
+the database has been reviewed.
+
+For databases with restricted index permissions, or to inspect the migration
+manually, use Node.js 22.18+ with `MONGODB_URI` set to the **invoice application's
+database**:
 
 ```bash
 node --env-file-if-exists=.env.local scripts/migrate-customer-email-index.mjs
