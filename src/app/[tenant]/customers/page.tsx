@@ -2,27 +2,29 @@
 
 import React, { useState, useEffect } from "react";
 import { useTenant } from "@/components/providers/TenantProvider";
-import { Search, MoreVertical } from "lucide-react";
+import { Search, Plus, Pencil } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import type { CustomerDetails } from "@/lib/customer-schema";
 import { Input } from "@/components/ui/Input";
 import { CustomerForm } from "./CustomerForm";
-
-interface Customer {
-  _id: string;
-  name: string;
-  email: string;
-  phone?: string;
-  company?: string;
-}
 
 export default function CustomersPage() {
   const { tenant } = useTenant();
 
-  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [customers, setCustomers] = useState<CustomerDetails[]>([]);
   const [loadedTenant, setLoadedTenant] = useState<string | null>(null);
   const [loadError, setLoadError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
   const [search, setSearch] = useState("");
-  const [saved, setSaved] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingCustomer, setEditingCustomer] = useState<CustomerDetails | undefined>();
+
+  const openForm = (customer?: CustomerDetails) => {
+    setEditingCustomer(customer);
+    setFeedback("");
+    setFormOpen(true);
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -59,14 +61,24 @@ export default function CustomersPage() {
           <h1 className="text-2xl font-bold text-gray-900">Customers</h1>
           <p className="text-gray-500">Manage your customer relationships.</p>
         </div>
-        <CustomerForm onSuccess={() => {
-          setSaved(true);
-          setSearch("");
-          setRefreshKey(key => key + 1);
-        }} />
+        <Button onClick={() => openForm()}>
+          <Plus className="mr-2 h-4 w-4" /> New Customer
+        </Button>
       </div>
 
-      {saved && <p role="status" className="rounded-md bg-green-50 p-3 text-sm text-green-800">Customer created successfully.</p>}
+      {formOpen && (
+        <CustomerForm
+          customer={editingCustomer}
+          onClose={() => setFormOpen(false)}
+          onSuccess={() => {
+            setFormOpen(false);
+            setFeedback(editingCustomer ? "Customer updated successfully." : "Customer created successfully.");
+            setSearch("");
+            setRefreshKey(key => key + 1);
+          }}
+        />
+      )}
+      {feedback && <p role="status" className="rounded-md bg-green-50 p-3 text-sm text-green-800">{feedback}</p>}
       {loadError && <p role="alert" className="rounded-md bg-red-50 p-3 text-sm text-red-700">{loadError}</p>}
       <div className="flex items-center space-x-4 bg-white p-4 rounded-lg shadow-sm">
         <div className="relative flex-1">
@@ -75,7 +87,7 @@ export default function CustomersPage() {
         </div>
       </div>
 
-      <div className="bg-white rounded-lg shadow overflow-hidden">
+      <div className="bg-white rounded-lg shadow overflow-x-auto">
         <table className="min-w-full divide-y divide-gray-200">
           <thead className="bg-gray-50">
             <tr>
@@ -105,9 +117,9 @@ export default function CustomersPage() {
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{customer.email}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{customer.phone || "-"}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                    <button className="text-gray-400 hover:text-gray-600">
-                      <MoreVertical className="h-5 w-5" />
-                    </button>
+                    <Button variant="ghost" size="sm" onClick={() => openForm(customer)} aria-label={`Edit ${customer.name}`}>
+                      <Pencil className="h-4 w-4 mr-1" /> Edit
+                    </Button>
                   </td>
                 </tr>
               ))

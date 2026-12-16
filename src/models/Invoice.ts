@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document } from 'mongoose';
+import type { TaxMode } from '@/lib/tax';
 
 export interface IInvoiceItem {
   description: string;
@@ -16,6 +17,8 @@ export interface IInvoice extends Document {
   items: IInvoiceItem[];
   subtotal: number;
   tax: number;
+  taxMode?: TaxMode;
+  taxValue?: number;
   total: number;
   status: 'draft' | 'sent' | 'paid' | 'overdue' | 'cancelled';
   notes?: string;
@@ -43,6 +46,8 @@ const InvoiceSchema = new Schema<IInvoice>(
     ],
     subtotal: { type: Number, required: true },
     tax: { type: Number, default: 0 },
+    taxMode: { type: String, enum: ["percentage", "fixed"] },
+    taxValue: { type: Number, min: 0 },
     total: { type: Number, required: true },
     status: {
       type: String,

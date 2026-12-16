@@ -68,6 +68,23 @@ node --test tests/*.test.mjs
 As with the existing tenant APIs, restrict access to trusted authenticated
 users at your deployment boundary; a tenant slug alone is not authentication.
 
+## Invoice PDF branding
+
+Both downloaded and emailed invoice PDFs embed the existing TechTrends logo
+from `public/brand/logo-full.png`, with no runtime image download. If the
+logo is updated, run `node scripts/generate-invoice-logo.mjs` and commit the
+generated module together with the new image.
+
+## Editing existing records
+
+Choose **Edit** in the Customers list to update a customer's name, email,
+phone, and company. The existing ID, invoice references, and unedited fields
+are retained.
+
+Choose **Edit** in the Invoices list and select an invoice status (Draft,
+Sent, Paid, Overdue, or Cancelled). A manual status change does not create,
+reverse, or edit a payment. New invoices continue to start as Draft.
+
 ## Customer registration troubleshooting
 
 The customer form shows server validation, duplicate-email, and database errors
@@ -75,10 +92,20 @@ without clearing unsaved details. The customer list refreshes after successful
 creation. Email addresses are trimmed and normalized to lowercase; email
 uniqueness is scoped to the organization.
 
-If registration reports a **legacy email index**, the database may still have
-the original single-tenant unique `email_1` index. Mongoose does not remove
-old indexes when a schema is changed. With Node.js 22.18+ and `MONGODB_URI`
-set to the **invoice application's database**, inspect it first:
+The original single-tenant schema created a global unique `email_1` index.
+Mongoose does not remove old indexes when a schema is changed. If a registration
+fails specifically because of that legacy constraint (and no customer in the
+current organization already has the email), the API now attempts the targeted
+index repair and retries registration once. No customer documents are modified.
+
+Use a dedicated invoice application database. If the customers collection is
+shared with another application that requires globally unique emails, set
+`CUSTOMER_EMAIL_INDEX_AUTO_REPAIR=false` before deploying; do not migrate until
+the database has been reviewed.
+
+For databases with restricted index permissions, or to inspect the migration
+manually, use Node.js 22.18+ with `MONGODB_URI` set to the **invoice application's
+database**:
 
 ```bash
 node --env-file-if-exists=.env.local scripts/migrate-customer-email-index.mjs
@@ -97,3 +124,21 @@ before removing the obsolete index. It does not delete or change any customer
 documents. If the new index cannot be created, the old index remains intact.
 It requires MongoDB permissions to inspect, create, and drop the specific
 index. Do not run broad index synchronization or remove unrelated indexes.
+
+## Tax settings
+
+The **Taxes** module in the sidebar stores each organization's default
+invoice tax. Choose percentage of subtotal or a fixed NGN amount; enter 0
+if no tax should apply. Set the rate or amount appropriate for your business.
+
+New invoices prefill this default. The invoice form allows overriding the
+calculation type and value and shows the calculated tax and total instantly.
+The server derives actual tax from the rounded subtotal (percentage mode)
+or fixed amount rather than accepting a supplied grand total. Saved invoices
+keep their own calculation type, value and actual tax, so future changes to
+the organization default do not change them. Older invoices retain their
+saved fixed tax amounts. PDF and email attachments show the applied
+percentage when relevant.
+
+Invoice PDFs (both downloaded and emailed) display a green **PAID** stamp
+when the saved invoice status is Paid. Other statuses are not stamped.

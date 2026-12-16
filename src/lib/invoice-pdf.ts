@@ -1,7 +1,9 @@
 import { jsPDF } from "jspdf";
 import { autoTable } from "jspdf-autotable";
 import { BRAND } from "./brand";
+import { INVOICE_LOGO_DATA_URL } from "./invoice-logo-data";
 import type { InvoiceItem } from "./invoice";
+import type { TaxMode } from "./tax";
 
 export interface PrintableInvoice {
   invoiceNumber: string;
@@ -11,7 +13,10 @@ export interface PrintableInvoice {
   items: InvoiceItem[];
   subtotal: number;
   tax: number;
+  taxMode?: TaxMode;
+  taxValue?: number;
   total: number;
+  status: string;
   notes?: string;
 }
 
@@ -19,17 +24,34 @@ const dateLabel = (date: string | Date) => new Date(date).toISOString().slice(0,
 // Standard PDF fonts do not contain the naira symbol; use the ISO currency code.
 const money = (amount: number) => `NGN ${amount.toFixed(2)}`;
 
-export function createInvoicePdf(invoice: PrintableInvoice, logo?: string | null) {
+export function createInvoicePdf(invoice: PrintableInvoice) {
   const doc = new jsPDF();
-  if (logo) {
-    const width = 52;
-    doc.addImage(logo, "PNG", 210 - 14 - width, 12, width, width / BRAND.logoRatio);
-  } else {
-    doc.setFontSize(14);
-    doc.text(BRAND.name, 196, 20, { align: "right" });
-  }
+  // Bundle the actual logo so downloaded and emailed invoices are identical,
+  // even if the browser cannot fetch public assets or a server uses a CDN.
+  const logoWidth = 66;
+  const rightEdge = doc.internal.pageSize.getWidth() - 14;
+  doc.addImage(INVOICE_LOGO_DATA_URL, "PNG", rightEdge - logoWidth, 10,
+    logoWidth, logoWidth / BRAND.logoRatio, "techtrends-logo", "FAST");
   doc.setFontSize(20);
   doc.text("INVOICE", 14, 22);
+
+  // Only the saved Paid status warrants a paid stamp. Keep it beside the
+  // invoice heading, clear of both the TechTrends logo and invoice details.
+  if (invoice.status === "paid") {
+    doc.saveGraphicsState();
+    doc.setDrawColor(22, 101, 52);
+    doc.setFillColor(240, 253, 244);
+    doc.setLineWidth(0.6);
+    doc.roundedRect(55, 14, 32, 11, 1.5, 1.5, "FD");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(17);
+    doc.setTextColor(22, 101, 52);
+    doc.text("PAID", 71, 21.7, { align: "center" });
+    doc.restoreGraphicsState();
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(0, 0, 0);
+  }
+
   doc.setFontSize(10);
   doc.text([
     `Invoice Number: ${invoice.invoiceNumber}`,
@@ -49,7 +71,7 @@ export function createInvoicePdf(invoice: PrintableInvoice, logo?: string | null
     ]),
     foot: [
       ["", "", "Subtotal", money(invoice.subtotal)],
-      ["", "", "Tax", money(invoice.tax ?? 0)],
+      ["", "", invoice.taxMode === "percentage" && invoice.taxValue !== undefined ? `Tax (${invoice.taxValue}%)` : "Tax", money(invoice.tax ?? 0)],
       ["", "", "Total", money(invoice.total)],
     ],
     showFoot: "lastPage",

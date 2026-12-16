@@ -1,5 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+
+registerHooks({
+  resolve(specifier, context, next) {
+    try {
+      return next(specifier, context);
+    } catch (error) {
+      if (specifier.startsWith('.') && !specifier.endsWith('.ts')) return next(specifier + '.ts', context);
+      throw error;
+    }
+  },
+});
 import { calculateLineAmount, calculateInvoiceTotals } from '../src/lib/invoice.ts';
 
 test('amount follows quantity and rate, including fractional rates and quantities', () => {
@@ -49,7 +61,8 @@ test('invoice schema validates edit/create fields and ignores non-editable data'
     items: [{ ...validInvoice.items[0], amount: 1 }],
   });
   assert.equal(parsed.organizationId, undefined);
-  assert.equal(parsed.status, undefined);
+  assert.equal(parsed.status, "paid");
+  assert.equal(invoiceSchema.safeParse({ ...validInvoice, status: "invalid" }).success, false);
   assert.equal(parsed.total, undefined);
   assert.equal(parsed.items[0].amount, undefined);
   assert.equal(calculateInvoiceTotals(parsed.items, parsed.tax).total, 300);
@@ -58,4 +71,37 @@ test('invoice schema validates edit/create fields and ignores non-editable data'
   assert.equal(invoiceSchema.safeParse({ ...validInvoice, items: [] }).success, false);
   assert.equal(invoiceSchema.safeParse({ ...validInvoice, isRecurring: true }).success, false);
   assert.equal(invoiceSchema.safeParse({ ...validInvoice, isRecurring: true, recurringInterval: 'monthly' }).success, true);
+});
+
+test('percentage and fixed tax are calculated from the rounded line subtotal', () => {
+  const items = [{ description: 'Service', quantity: 2, rate: 50000 }];
+  const percentage = calculateInvoiceTotals(items, { taxMode: 'percentage', taxValue: 7.5 });
+  assert.equal(percentage.tax, 7500);
+  assert.equal(percentage.total, 107500);
+  assert.equal(calculateInvoiceTotals(items, { taxMode: 'fixed', taxValue: 2500 }).total, 102500);
+  assert.equal(calculateInvoiceTotals(items, { taxMode: 'percentage', taxValue: 0 }).total, 100000);
+  const fractional = calculateInvoiceTotals([{ description: 'Service', quantity: 1, rate: 10.075 }],
+    { taxMode: 'percentage', taxValue: 7.5 });
+  assert.equal(fractional.subtotal, 10.08);
+  assert.equal(fractional.tax, 0.76);
+  assert.equal(fractional.total, 10.84);
+  for (const tax of [{ taxMode: 'percentage', taxValue: 101 }, { taxMode: 'fixed', taxValue: -1 },
+    { taxMode: 'percentage', taxValue: NaN }, { taxMode: 'unknown', taxValue: 5 }]) {
+    assert.ok(Number.isNaN(calculateInvoiceTotals(items, tax).total));
+  }
+});
+
+test('tax settings validate percentage, fixed values, and paired invoice fields', async () => {
+  const { taxConfigSchema } = await import('../src/lib/tax.ts');
+  const { invoiceSchema } = await import('../src/lib/invoice-schema.ts');
+  for (const config of [{ taxMode: 'percentage', taxValue: 7.5 }, { taxMode: 'fixed', taxValue: 2500 },
+    { taxMode: 'percentage', taxValue: 100 }, { taxMode: 'percentage', taxValue: 0 }]) {
+    assert.equal(taxConfigSchema.safeParse(config).success, true);
+    assert.equal(invoiceSchema.safeParse({ ...validInvoice, ...config }).success, true);
+  }
+  for (const config of [{ taxMode: 'percentage', taxValue: 100.1 }, { taxMode: 'fixed', taxValue: -1 },
+    { taxMode: 'fixed', taxValue: '20' }, { taxMode: 'fixed' }, { taxValue: 20 }]) {
+    assert.equal(taxConfigSchema.safeParse(config).success, false);
+    assert.equal(invoiceSchema.safeParse({ ...validInvoice, ...config }).success, false);
+  }
 });

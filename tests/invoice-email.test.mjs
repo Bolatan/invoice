@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
+import { readFileSync } from 'node:fs';
 import nodemailer from 'nodemailer';
 
 // Next resolves extensionless TypeScript imports; mirror this for Node's test runner.
@@ -18,6 +19,7 @@ registerHooks({
 });
 
 const { createInvoicePdf, invoiceFilename } = await import('../src/lib/invoice-pdf.ts');
+const { INVOICE_LOGO_DATA_URL } = await import('../src/lib/invoice-logo-data.ts');
 const { emailIsConfigured, sendInvoiceEmail } = await import('../src/lib/email.ts');
 
 const invoice = {
@@ -29,12 +31,22 @@ const invoice = {
   subtotal: 7500,
   tax: 0,
   total: 7500,
+  status: 'draft',
   notes: 'Thank you.',
 };
 
-test('the shared PDF generator produces an itemized invoice in Node', () => {
+test('the bundled PDF logo matches the original TechTrends asset exactly', () => {
+  const original = readFileSync(new URL('../public/brand/logo-full.png', import.meta.url));
+  const bundled = Buffer.from(INVOICE_LOGO_DATA_URL.replace('data:image/png;base64,', ''), 'base64');
+  assert.deepEqual(bundled, original);
+});
+
+test('the shared PDF generator produces a branded itemized invoice in Node', () => {
   const pdf = Buffer.from(createInvoicePdf(invoice).output('arraybuffer'));
   assert.equal(pdf.toString('ascii', 0, 5), '%PDF-');
+  assert.ok(pdf.includes('/Subtype /Image'), 'The logo image is embedded in the PDF');
+  assert.ok(pdf.includes('/Width 1284'));
+  assert.ok(pdf.includes('/Height 359'));
   for (const content of ['INV-001', 'Test Customer', 'Sample service', 'NGN 7500.00', '2027-01-15']) {
     assert.ok(pdf.includes(content), `PDF contains ${content}`);
   }
@@ -70,6 +82,7 @@ test('SMTP rejects missing configuration and emails a PDF to the specified recip
         assert.equal(message.from.address, 'sender@example.invalid');
         assert.equal(message.attachments[0].filename, 'Invoice_INV-001.pdf');
         assert.equal(message.attachments[0].content.toString('ascii', 0, 5), '%PDF-');
+        assert.ok(message.attachments[0].content.includes('/Subtype /Image'), 'Emailed PDF embeds the logo');
         assert.match(message.text, /INV-001/);
         return { accepted };
       },
@@ -79,4 +92,21 @@ test('SMTP rejects missing configuration and emails a PDF to the specified recip
   assert.equal(createTransport.mock.callCount(), 1);
   accepted = [];
   await assert.rejects(sendInvoiceEmail('customer@example.invalid', invoice), /did not accept/);
+});
+
+test('invoice PDF shows the saved tax percentage and calculated amounts', () => {
+  const taxed = { ...invoice, taxMode: 'percentage', taxValue: 7.5, tax: 562.5, total: 8062.5 };
+  const pdf = Buffer.from(createInvoicePdf(taxed).output('arraybuffer'));
+  assert.ok(pdf.includes('7.5%'));
+  assert.ok(pdf.includes('NGN 562.50'));
+  assert.ok(pdf.includes('NGN 8062.50'));
+});
+
+test('only paid invoices display a PAID stamp in the generated PDF', () => {
+  for (const status of ['draft', 'sent', 'overdue', 'cancelled', 'paid']) {
+    const pdf = Buffer.from(createInvoicePdf({ ...invoice, status }).output('arraybuffer'));
+    assert.equal(pdf.includes('(PAID)'), status === 'paid', `Paid stamp for ${status}`);
+    assert.ok(pdf.includes('/Subtype /Image'), 'Branding remains present');
+    assert.ok(pdf.includes('NGN 7500.00'), 'Invoice amounts remain present');
+  }
 });

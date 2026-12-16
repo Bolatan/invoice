@@ -21,6 +21,8 @@ registerHooks({
 
 const { default: Organization } = await import('../src/models/Organization.ts');
 const { default: Invoice } = await import('../src/models/Invoice.ts');
+const { default: TaxSetting } = await import('../src/models/TaxSetting.ts');
+const { GET: GET_TAX, PUT: PUT_TAX } = await import('../src/app/[tenant]/api/taxes/route.ts');
 const { default: Customer } = await import('../src/models/Customer.ts');
 const { POST, PUT } = await import('../src/app/[tenant]/api/invoices/route.ts');
 const { POST: EMAIL } = await import('../src/app/[tenant]/api/email/route.ts');
@@ -47,6 +49,7 @@ const request = body => new Request('http://localhost/test/api/invoices', {
 function mockOrganization(t) {
   // Exercise the route logic without a database connection.
   global.mongoose.conn = mongoose;
+  t.mock.method(TaxSetting, 'findOne', async () => null);
   t.mock.method(Organization, 'findOne', async ({ slug }) => {
     assert.equal(slug, 'test');
     return { _id: organizationId };
@@ -78,13 +81,18 @@ test('create and edit use tenant-scoped queries and recalculate saved totals', a
     assert.deepEqual(query, { _id: invoiceId, organizationId });
     return record;
   });
-  const updated = await PUT(request({ ...validInvoice, id: invoiceId, status: 'draft' }), ctx);
+  const updated = await PUT(request({ ...validInvoice, id: invoiceId }), ctx);
   assert.equal(updated.status, 200);
   assert.equal(edits.total, 312);
   assert.equal(edits.items[0].amount, 300);
   assert.equal(edits.status, undefined);
   assert.equal(edits.organizationId, undefined);
   assert.equal(record.status, 'paid');
+  for (const status of ['draft', 'sent', 'paid', 'overdue', 'cancelled']) {
+    assert.equal((await PUT(request({ ...validInvoice, id: invoiceId, status }), ctx)).status, 200);
+    assert.equal(edits.status, status);
+  }
+  assert.equal((await PUT(request({ ...validInvoice, id: invoiceId, status: 'invalid' }), ctx)).status, 400);
   t.mock.method(Invoice, 'findOne', async () => null);
   assert.equal((await PUT(request({ ...validInvoice, id: invoiceId }), ctx)).status, 404);
 });
@@ -101,7 +109,7 @@ test('invoice email looks up the saved recipient and updates draft status only a
   });
   for (const name of names) delete process.env[name];
 
-  let record = { ...validInvoice, items: [{ description: 'Service', quantity: 3, rate: 100, amount: 300 }], total: 300, subtotal: 300, tax: 0 };
+  let record = { ...validInvoice, items: [{ description: 'Service', quantity: 3, rate: 100, amount: 300 }], total: 300, subtotal: 300, tax: 0, status: 'draft' };
   t.mock.method(Invoice, 'findOne', async query => {
     assert.deepEqual(query, { _id: invoiceId, organizationId });
     return record;
@@ -115,7 +123,7 @@ test('invoice email looks up the saved recipient and updates draft status only a
     assert.deepEqual(update, { $set: { status: 'sent' } });
   });
 
-  const body = { invoiceId, to: 'wrong@example.invalid', amount: 1 };
+  const body = { invoiceId, to: 'wrong@example.invalid', amount: 1, status: 'paid' };
   assert.equal((await EMAIL(request(body), ctx)).status, 503);
   assert.equal(statusUpdate.mock.callCount(), 0);
 
@@ -128,6 +136,7 @@ test('invoice email looks up the saved recipient and updates draft status only a
     sendMail: async message => {
       assert.equal(message.to, 'customer@example.invalid');
       assert.match(message.text, /300.00/);
+      assert.equal(message.attachments[0].content.includes('(PAID)'), record.status === 'paid');
       return { accepted };
     },
   }));
@@ -144,7 +153,73 @@ test('invoice email looks up the saved recipient and updates draft status only a
   assert.equal((await EMAIL(request(body), ctx)).status, 200);
   assert.equal(statusUpdate.mock.callCount(), 1);
 
+  // The attachment uses the database status, never a caller-supplied status.
+  record.status = 'paid';
+  assert.equal((await EMAIL(request({ ...body, status: 'draft' }), ctx)).status, 200);
+  // The status update remains limited to drafts and cannot demote a paid invoice.
+  assert.equal(statusUpdate.mock.callCount(), 2);
+
   record = null;
   assert.equal((await EMAIL(request(body), ctx)).status, 404);
-  assert.equal(statusUpdate.mock.callCount(), 1);
+  assert.equal(statusUpdate.mock.callCount(), 2);
+});
+
+test('tax API returns tenant defaults and persists validated settings only for that organization', async t => {
+  mockOrganization(t);
+  let stored;
+  t.mock.method(TaxSetting, 'findOne', async query => {
+    assert.deepEqual(query, { organizationId });
+    return stored ?? null;
+  });
+  const get = () => GET_TAX(request({}), ctx);
+  assert.deepEqual(await (await get()).json(), { taxMode: 'percentage', taxValue: 0 });
+  const write = t.mock.method(TaxSetting, 'findOneAndUpdate', async (query, update, options) => {
+    assert.deepEqual(query, { organizationId });
+    assert.deepEqual(update.$setOnInsert, { organizationId });
+    assert.equal(options.upsert, true);
+    stored = update.$set;
+  });
+  for (const config of [{ taxMode: 'percentage', taxValue: 7.5 }, { taxMode: 'fixed', taxValue: 2500 }]) {
+    const saved = await PUT_TAX(request({ ...config, organizationId: 'other' }), ctx);
+    assert.equal(saved.status, 200);
+    assert.deepEqual(await saved.json(), config);
+    assert.deepEqual(await (await get()).json(), config);
+  }
+  for (const config of [{ taxMode: 'percentage', taxValue: 101 }, { taxMode: 'fixed', taxValue: -10 }, {}]) {
+    assert.equal((await PUT_TAX(request(config), ctx)).status, 400);
+  }
+  assert.equal(write.mock.callCount(), 2);
+  t.mock.method(Organization, 'findOne', async () => null);
+  assert.equal((await get()).status, 404);
+  assert.equal((await PUT_TAX(request({ taxMode: 'fixed', taxValue: 10 }), ctx)).status, 404);
+});
+
+test('new invoices use the organization tax and edits retain the saved mode and value unless overridden', async t => {
+  mockOrganization(t);
+  let defaultTax = { taxMode: 'percentage', taxValue: 7.5 };
+  t.mock.method(TaxSetting, 'findOne', async query => {
+    assert.deepEqual(query, { organizationId });
+    return defaultTax;
+  });
+  t.mock.method(Customer, 'findOne', async () => ({ _id: customerId }));
+  t.mock.method(Invoice, 'create', async fields => fields);
+  const created = await POST(request(validInvoice), ctx);
+  assert.equal(created.status, 201);
+  const record = await created.json();
+  assert.deepEqual([record.taxMode, record.taxValue, record.tax, record.total], ['percentage', 7.5, 22.5, 322.5]);
+  defaultTax = { taxMode: 'percentage', taxValue: 20 };
+  t.mock.method(Invoice, 'findOne', async () => ({
+    ...record, _id: invoiceId,
+    set: fields => Object.assign(record, fields),
+    save: async () => {},
+  }));
+  const updated = await PUT(request({ ...validInvoice, id: invoiceId, items: [{ description: 'Service', quantity: 2, rate: 100 }], tax: 999 }), ctx);
+  assert.equal(updated.status, 200);
+  assert.deepEqual([record.taxMode, record.taxValue, record.tax, record.total], ['percentage', 7.5, 15, 215]);
+  assert.equal((await PUT(request({ ...validInvoice, id: invoiceId, taxMode: 'fixed', taxValue: 25, tax: 999 }), ctx)).status, 200);
+  assert.deepEqual([record.taxMode, record.taxValue, record.tax, record.total], ['fixed', 25, 25, 325]);
+  assert.equal((await POST(request({ ...validInvoice, taxMode: 'percentage', taxValue: 101 }), ctx)).status, 400);
+  const override = await POST(request({ ...validInvoice, taxMode: 'fixed', taxValue: 10, tax: 999 }), ctx);
+  assert.equal(override.status, 201);
+  assert.equal((await override.json()).total, 310);
 });

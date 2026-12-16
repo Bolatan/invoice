@@ -4,51 +4,54 @@ import React from "react";
 import { useTenant } from "@/components/providers/TenantProvider";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { customerSchema, type CustomerFormValues } from "@/lib/customer-schema";
+import { customerSchema, type CustomerFormValues, type CustomerDetails } from "@/lib/customer-schema";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
-  DialogTitle,
-  DialogTrigger
+  DialogTitle
 } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { Plus } from "lucide-react";
 
 interface CustomerFormProps {
+  customer?: CustomerDetails;
+  onClose: () => void;
   onSuccess: () => void;
 }
 
-export function CustomerForm({ onSuccess }: CustomerFormProps) {
+export function CustomerForm({ customer, onClose, onSuccess }: CustomerFormProps) {
   const { tenant } = useTenant();
 
-  const [open, setOpen] = React.useState(false);
   const [submitError, setSubmitError] = React.useState("");
   const formId = React.useId();
   const {
     register,
     handleSubmit,
-    reset,
     setError,
     formState: { errors, isSubmitting }
   } = useForm<CustomerFormValues>({
     resolver: zodResolver(customerSchema),
-    defaultValues: { name: "", email: "", phone: "", company: "" },
+    defaultValues: {
+      name: customer?.name ?? "",
+      email: customer?.email ?? "",
+      phone: customer?.phone ?? "",
+      company: customer?.company ?? "",
+    },
   });
 
   const onSubmit = async (data: CustomerFormValues) => {
     setSubmitError("");
     try {
       const res = await fetch(`/${tenant}/api/customers`, {
-        method: "POST",
+        method: customer ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
+        body: JSON.stringify({ ...data, ...(customer ? { id: customer._id } : {}) }),
       });
       const result = await res.json().catch(() => null);
       if (!res.ok) {
-        const message = typeof result?.error === "string" ? result.error : "Unable to create customer. Please try again.";
+        const message = typeof result?.error === "string" ? result.error : "Unable to save customer. Please try again.";
         if (result?.field === "email" || result?.field === "name") {
           setError(result.field, { type: "server", message }, { shouldFocus: true });
         } else {
@@ -56,8 +59,6 @@ export function CustomerForm({ onSuccess }: CustomerFormProps) {
         }
         return;
       }
-      reset();
-      setOpen(false);
       onSuccess();
     } catch {
       setSubmitError("Unable to reach the server. Check your connection and try again.");
@@ -65,21 +66,11 @@ export function CustomerForm({ onSuccess }: CustomerFormProps) {
   };
 
   return (
-    <Dialog open={open} onOpenChange={next => {
-      if (!isSubmitting) {
-        setOpen(next);
-        if (!next) setSubmitError("");
-      }
-    }}>
-      <DialogTrigger asChild>
-        <Button>
-          <Plus className="mr-2 h-4 w-4" /> New Customer
-        </Button>
-      </DialogTrigger>
+    <Dialog open onOpenChange={next => { if (!next && !isSubmitting) onClose(); }}>
       <DialogContent className="sm:max-w-[425px]">
         <DialogHeader>
-          <DialogTitle>Add New Customer</DialogTitle>
-          <DialogDescription>Enter the customer’s contact and company details.</DialogDescription>
+          <DialogTitle>{customer ? "Edit Customer" : "Add New Customer"}</DialogTitle>
+          <DialogDescription>{customer ? "Update the customer’s contact and company details." : "Enter the customer’s contact and company details."}</DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 pt-4">
           <div className="space-y-2">
@@ -102,9 +93,9 @@ export function CustomerForm({ onSuccess }: CustomerFormProps) {
           </div>
           {submitError && <p role="alert" className="rounded-md bg-red-50 p-3 text-sm text-red-700">{submitError}</p>}
           <div className="flex justify-end space-x-2 pt-4">
-            <Button type="button" variant="outline" disabled={isSubmitting} onClick={() => { setOpen(false); setSubmitError(""); }}>Cancel</Button>
+            <Button type="button" variant="outline" disabled={isSubmitting} onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting ? "Creating..." : "Create Customer"}
+              {isSubmitting ? "Saving..." : customer ? "Save Changes" : "Create Customer"}
             </Button>
           </div>
         </form>

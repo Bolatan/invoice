@@ -47,7 +47,10 @@ export async function POST(
         items: invoice.items,
         subtotal: invoice.subtotal,
         tax: invoice.tax ?? 0,
+        taxMode: invoice.taxMode,
+        taxValue: invoice.taxValue,
         total: invoice.total,
+        status: invoice.status,
         notes: invoice.notes,
       });
     } catch (error) {

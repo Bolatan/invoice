@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import Customer from '@/models/Customer';
 import { getOrganizationBySlug } from '@/lib/tenant';
 import { customerSchema } from '@/lib/customer-schema';
+import { migrateCustomerEmailIndex } from '@/lib/customer-indexes';
 
 type Context = { params: Promise<{ tenant: string }> };
 
@@ -37,8 +38,9 @@ export async function GET(request: Request, { params }: Context) {
   }
 }
 
-export async function POST(request: Request, { params }: Context) {
-  const parsed = customerSchema.safeParse(await request.json().catch(() => null));
+async function saveCustomer(request: Request, { params }: Context, editing: boolean) {
+  const body = await request.json().catch(() => null);
+  const parsed = customerSchema.safeParse(body);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     return NextResponse.json({
@@ -55,45 +57,83 @@ export async function POST(request: Request, { params }: Context) {
     }
 
     const data = parsed.data;
+    let customerScope: { _id: string; organizationId: typeof organization._id } | undefined;
+    if (editing) {
+      if (typeof body?.id !== 'string' || !/^[a-f\d]{24}$/i.test(body.id)) {
+        return NextResponse.json({ error: 'Invalid customer ID' }, { status: 400 });
+      }
+      customerScope = { _id: body.id, organizationId: organization._id };
+      if (!await Customer.exists(customerScope)) {
+        return NextResponse.json({ error: 'Customer not found' }, { status: 404 });
+      }
+    }
+
     // An existing tenant customer should be reused rather than duplicated,
     // including older records that stored email addresses with mixed casing.
     const escapedEmail = data.email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const existing = await Customer.exists({
+    const existingQuery = {
       organizationId: organization._id,
       email: { $regex: `^${escapedEmail}$`, $options: 'i' },
-    });
-    if (existing) {
-      return NextResponse.json({ error: 'A customer with this email already exists. Please use the existing customer or enter a different email address.', field: 'email' }, { status: 409 });
+      ...(customerScope ? { _id: { $ne: customerScope._id } } : {}),
+    };
+    const duplicateEmailResponse = () => NextResponse.json({
+      error: 'A customer with this email already exists. Please use the existing customer or enter a different email address.',
+      field: 'email',
+    }, { status: 409 });
+    const legacyIndexResponse = (message: string, status = 409) => NextResponse.json({
+      error: message,
+      code: 'LEGACY_CUSTOMER_EMAIL_INDEX',
+    }, { status });
+
+    if (await Customer.exists(existingQuery)) {
+      return duplicateEmailResponse();
     }
 
-    try {
-      // Only validated customer fields are persisted; the tenant comes from the URL.
-      const customer = await Customer.create({ ...data, organizationId: organization._id });
-      return NextResponse.json(customer, { status: 201 });
-    } catch (error) {
-      const pattern = duplicateKey(error);
-      if (pattern) {
-        if ('email' in pattern) {
-          // The old single-tenant schema created a unique email_1 index.
-          // Distinguish that stale database constraint from a tenant duplicate.
-          const sameTenant = await Customer.exists({
-            organizationId: organization._id,
-            email: { $regex: `^${escapedEmail}$`, $options: 'i' },
+    // Retry once, and only after a confirmed legacy single-field email
+    // uniqueness conflict. Ordinary validation and database failures are not retried.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        if (customerScope) {
+          // Keep the same customer ID, and change only editable fields.
+          const customer = await Customer.findOneAndUpdate(customerScope, { $set: data }, {
+            new: true,
+            runValidators: true,
           });
-          if (!sameTenant && Object.keys(pattern).length === 1) {
-            return NextResponse.json({
-              error: 'Customer registration is blocked by a legacy email index. Please contact your administrator to update the customer indexes.',
-            }, { status: 409 });
-          }
-          return NextResponse.json({ error: 'A customer with this email already exists. Please use the existing customer or enter a different email address.', field: 'email' }, { status: 409 });
+          if (!customer) return NextResponse.json({ error: 'Customer not found' }, { status: 404 });
+          return NextResponse.json(customer);
         }
-        return NextResponse.json({ error: 'A database uniqueness constraint prevents this customer from being created. Please contact your administrator.' }, { status: 409 });
+        const customer = await Customer.create({ ...data, organizationId: organization._id });
+        return NextResponse.json(customer, { status: 201 });
+      } catch (error) {
+        const pattern = duplicateKey(error);
+        if (pattern) {
+          if ('email' in pattern) {
+            const sameTenant = await Customer.exists(existingQuery);
+            if (sameTenant || 'organizationId' in pattern) return duplicateEmailResponse();
+
+            const legacyConflict = Object.keys(pattern).length === 1 && pattern.email === 1;
+            if (legacyConflict && attempt === 0 && process.env.CUSTOMER_EMAIL_INDEX_AUTO_REPAIR !== 'false') {
+              try {
+                // The migration verifies the exact old index, creates the
+                // compound unique constraint first, and never touches records.
+                const repaired = await migrateCustomerEmailIndex(Customer.collection, true);
+                if (repaired.scopedFound) continue;
+              } catch (migrationError) {
+                logDatabaseFailure('Legacy customer email index migration failed', migrationError);
+                return legacyIndexResponse('The legacy customer email index could not be repaired automatically. Verify the database user can inspect, create and drop indexes, or run the documented migration.', 503);
+              }
+            }
+            return legacyIndexResponse('Customer registration is blocked by an email uniqueness index that could not be safely repaired. Please contact your administrator to inspect the customer indexes.');
+          }
+          return NextResponse.json({ error: 'A database uniqueness constraint prevents this customer from being created. Please contact your administrator.' }, { status: 409 });
+        }
+        if (error instanceof mongoose.Error.ValidationError) {
+          return NextResponse.json({ error: 'Please check the customer details and try again.' }, { status: 400 });
+        }
+        throw error;
       }
-      if (error instanceof mongoose.Error.ValidationError) {
-        return NextResponse.json({ error: 'Please check the customer details and try again.' }, { status: 400 });
-      }
-      throw error;
     }
+    return legacyIndexResponse('Unable to retry customer registration after the index repair. Please try again.');
   } catch (error) {
     logDatabaseFailure('Failed to save customer', error);
     const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
@@ -105,4 +145,12 @@ export async function POST(request: Request, { params }: Context) {
     }
     return NextResponse.json({ error: 'Unable to save the customer. Please try again or contact your administrator.' }, { status: 500 });
   }
+}
+
+export async function POST(request: Request, context: Context) {
+  return saveCustomer(request, context, false);
+}
+
+export async function PUT(request: Request, context: Context) {
+  return saveCustomer(request, context, true);
 }

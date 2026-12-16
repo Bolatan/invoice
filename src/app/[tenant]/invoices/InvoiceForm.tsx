@@ -10,7 +10,8 @@ import { Input } from "@/components/ui/Input";
 import { Trash2 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
 import { calculateInvoiceTotals, type InvoiceDetails } from "@/lib/invoice";
-import { invoiceSchema, type InvoiceFormValues } from "@/lib/invoice-schema";
+import { invoiceSchema, invoiceStatuses, invoiceStatusSchema, type InvoiceFormValues } from "@/lib/invoice-schema";
+import { DEFAULT_TAX_CONFIG, taxConfigSchema } from "@/lib/tax";
 
 interface InvoiceFormProps {
   invoice?: InvoiceDetails;
@@ -32,7 +33,10 @@ function getDefaults(invoice?: InvoiceDetails): InvoiceFormValues {
       recurringInterval: invoice.recurringInterval ?? "monthly",
       items: invoice.items.map(({ description, quantity, rate }) => ({ description, quantity, rate })),
       tax: invoice.tax ?? 0,
+      taxMode: invoice.taxMode ?? "fixed",
+      taxValue: invoice.taxValue ?? invoice.tax ?? 0,
       notes: invoice.notes ?? "",
+      status: invoiceStatusSchema.safeParse(invoice.status).data,
     };
   }
   return {
@@ -44,6 +48,7 @@ function getDefaults(invoice?: InvoiceDetails): InvoiceFormValues {
     isRecurring: false,
     recurringInterval: "monthly",
     tax: 0,
+    ...DEFAULT_TAX_CONFIG,
     notes: "",
   };
 }
@@ -55,11 +60,14 @@ export function InvoiceForm({ invoice, onClose, onSuccess }: InvoiceFormProps) {
   const [customersLoading, setCustomersLoading] = useState(true);
   const [customerError, setCustomerError] = useState("");
   const [submitError, setSubmitError] = useState("");
+  const [taxLoading, setTaxLoading] = useState(!invoice);
+  const [taxError, setTaxError] = useState("");
 
   const {
     register,
     handleSubmit,
     control,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<InvoiceFormValues>({
     resolver: zodResolver(invoiceSchema),
@@ -68,9 +76,10 @@ export function InvoiceForm({ invoice, onClose, onSuccess }: InvoiceFormProps) {
 
   const { fields, append, remove } = useFieldArray({ control, name: "items" });
   const items = useWatch({ control, name: "items" });
-  const tax = useWatch({ control, name: "tax" });
+  const taxMode = useWatch({ control, name: "taxMode" });
+  const taxValue = useWatch({ control, name: "taxValue" });
   const isRecurring = useWatch({ control, name: "isRecurring" });
-  const totals = calculateInvoiceTotals(items, tax);
+  const totals = calculateInvoiceTotals(items, { taxMode: taxMode ?? "fixed", taxValue: taxValue ?? 0 });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -88,18 +97,51 @@ export function InvoiceForm({ invoice, onClose, onSuccess }: InvoiceFormProps) {
     return () => controller.abort();
   }, [tenant]);
 
+  useEffect(() => {
+    if (invoice) return;
+    const controller = new AbortController();
+    fetch(`/${tenant}/api/taxes`, { signal: controller.signal })
+      .then(async res => {
+        if (!res.ok) throw new Error("Unable to load tax settings");
+        const config = taxConfigSchema.parse(await res.json());
+        if (!controller.signal.aborted) {
+          setValue("taxMode", config.taxMode);
+          setValue("taxValue", config.taxValue);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setTaxError("Unable to load the default tax settings. Close and reopen this form to retry.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setTaxLoading(false);
+      });
+    return () => controller.abort();
+  }, [tenant, invoice, setValue]);
+
   const onSubmit = async (data: InvoiceFormValues) => {
     setSubmitError("");
-    const calculated = calculateInvoiceTotals(data.items, data.tax);
+    const config = taxConfigSchema.safeParse({
+      taxMode: data.taxMode,
+      taxValue: data.taxValue,
+    });
+    if (!config.success) {
+      setSubmitError(config.error.issues[0]?.message || "Invalid tax settings.");
+      return;
+    }
+    const calculated = calculateInvoiceTotals(data.items, config.data);
     if (!Number.isFinite(calculated.total)) {
       setSubmitError("Invoice amount is too large or invalid.");
       return;
     }
+    const { status, ...editableData } = data;
+    // Preserve an automatic payment/email status change occurring while the
+    // form is open unless the user deliberately selected a new status.
+    const statusUpdate = invoice && status !== invoice.status && status !== undefined ? { status } : {};
     try {
       const res = await fetch(`/${tenant}/api/invoices`, {
         method: invoice ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...data, ...calculated, ...(invoice ? { id: invoice._id } : {}) }),
+        body: JSON.stringify({ ...editableData, ...calculated, ...statusUpdate, ...(invoice ? { id: invoice._id } : {}) }),
       });
 
       const result = await res.json().catch(() => ({}));
@@ -118,12 +160,12 @@ export function InvoiceForm({ invoice, onClose, onSuccess }: InvoiceFormProps) {
       <DialogContent className="sm:max-w-[800px] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{invoice ? "Edit Invoice" : "Create New Invoice"}</DialogTitle>
-          <DialogDescription>{invoice ? "Update the customer, dates, and invoice items." : "Enter the customer, dates, and invoice items."}</DialogDescription>
+          <DialogDescription>{invoice ? "Update the customer, dates, status, and invoice items." : "Enter the customer, dates, and invoice items."}</DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-6 pt-4">
           {invoice?.status === "paid" && (
             <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">
-              This invoice is marked paid. Editing it will not change recorded payments or its payment status.
+              This invoice is marked paid. Editing the invoice or its status does not change recorded payments.
             </p>
           )}
           <fieldset disabled={isSubmitting} className="space-y-6">
@@ -159,6 +201,20 @@ export function InvoiceForm({ invoice, onClose, onSuccess }: InvoiceFormProps) {
                 <Input id={`${formId}-due`} {...register("dueDate")} type="date" />
                 {errors.dueDate && <p className="text-xs text-red-600">{errors.dueDate.message}</p>}
               </div>
+              {invoice && (
+                <div className="space-y-2 sm:col-span-2">
+                  <label htmlFor={`${formId}-status`} className="text-sm font-medium">Invoice Status</label>
+                  <select id={`${formId}-status`} {...register("status")}
+                    className="flex h-10 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <option value="" disabled>Select status</option>
+                    {invoiceStatuses.map(status => (
+                      <option key={status} value={status}>{status[0].toUpperCase() + status.slice(1)}</option>
+                    ))}
+                  </select>
+                  {errors.status && <p role="alert" className="text-xs text-red-600">{errors.status.message}</p>}
+                  <p className="text-xs text-gray-500">Changing status manually does not create, reverse or modify a payment.</p>
+                </div>
+              )}
             </div>
 
             <div className="space-y-2">
@@ -226,11 +282,22 @@ export function InvoiceForm({ invoice, onClose, onSuccess }: InvoiceFormProps) {
               </div>
               <div className="space-y-3 text-sm">
                 <div className="flex justify-between"><span>Subtotal</span><output>{displayAmount(totals.subtotal)}</output></div>
-                <div className="flex items-center justify-between gap-4">
-                  <label htmlFor={`${formId}-tax`}>Tax (₦)</label>
-                  <Input id={`${formId}-tax`} className="max-w-32" {...register("tax", { valueAsNumber: true })} type="number" min="0" step="0.01" />
+                <div className="space-y-2">
+                  <label htmlFor={`${formId}-tax-mode`}>Tax calculation</label>
+                  <select id={`${formId}-tax-mode`} {...register("taxMode")} disabled={taxLoading || !!taxError}
+                    className="flex h-10 w-full rounded-md border border-gray-300 bg-white px-3 text-sm">
+                    <option value="percentage">Percentage of subtotal</option>
+                    <option value="fixed">Fixed amount (₦)</option>
+                  </select>
                 </div>
-                {errors.tax && <p className="text-xs text-red-600">{errors.tax.message}</p>}
+                <div className="flex items-center justify-between gap-4">
+                  <label htmlFor={`${formId}-tax-value`}>{taxMode === "percentage" ? "Tax rate (%)" : "Fixed tax amount (₦)"}</label>
+                  <Input id={`${formId}-tax-value`} className="max-w-32" {...register("taxValue", { valueAsNumber: true })}
+                    disabled={taxLoading || !!taxError} type="number" min="0" max={taxMode === "percentage" ? 100 : undefined} step="any" />
+                </div>
+                {taxLoading && <p className="text-xs text-gray-500">Loading default tax settings...</p>}
+                {(taxError || errors.taxValue) && <p role="alert" className="text-xs text-red-600">{taxError || errors.taxValue?.message}</p>}
+                <div className="flex justify-between"><span>Calculated tax</span><output>{taxLoading ? "—" : displayAmount(totals.tax)}</output></div>
                 <div className="flex justify-between font-semibold text-base border-t pt-3"><span>Total</span><output>{displayAmount(totals.total)}</output></div>
               </div>
             </div>
@@ -239,7 +306,7 @@ export function InvoiceForm({ invoice, onClose, onSuccess }: InvoiceFormProps) {
           {submitError && <p role="alert" className="text-sm text-red-600">{submitError}</p>}
           <div className="flex justify-end space-x-2 pt-4">
             <Button type="button" variant="outline" disabled={isSubmitting} onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={isSubmitting || customersLoading || !!customerError}>
+            <Button type="submit" disabled={isSubmitting || customersLoading || !!customerError || taxLoading || !!taxError}>
               {isSubmitting ? "Saving..." : invoice ? "Save Changes" : "Create Invoice"}
             </Button>
           </div>
