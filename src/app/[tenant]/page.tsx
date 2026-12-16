@@ -3,7 +3,7 @@ import Customer from "@/models/Customer";
 import Invoice from "@/models/Invoice";
 import Expense from "@/models/Expense";
 import { getPaymentActivity } from "@/lib/payment-queries";
-import { sumPaymentActivity } from "@/lib/payment-activity";
+import { sumAllPaymentActivity, sumPaymentActivity } from "@/lib/payment-activity";
 import { DashboardClient } from "@/components/dashboard/DashboardClient";
 import { getOrganizationBySlug } from "@/lib/tenant";
 import { notFound } from "next/navigation";
@@ -38,10 +38,9 @@ async function getDashboardData(tenant: string) {
   ]);
   const monthlyExpenses = monthlyExpensesData[0]?.total || 0;
 
-  // 4. Monthly Payments
+  // 4. Payments Received: total of every row in the tenant's payments list.
   const paymentActivity = await getPaymentActivity(organizationId);
-  const nextMonth = new Date(startOfMonth.getFullYear(), startOfMonth.getMonth() + 1, 1);
-  const monthlyPayments = sumPaymentActivity(paymentActivity, startOfMonth, nextMonth);
+  const totalPayments = sumAllPaymentActivity(paymentActivity);
 
   // 5. Chart Data (Revenue for last 6 months)
   const chartData = [];
@@ -72,7 +71,7 @@ async function getDashboardData(tenant: string) {
         totalCustomers,
         pendingInvoices,
         monthlyExpenses,
-        monthlyPayments,
+        totalPayments,
       },
       chartData,
       recentInvoices,

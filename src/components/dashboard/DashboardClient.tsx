@@ -18,6 +18,7 @@ import {
   ResponsiveContainer
 } from "recharts";
 import { formatCurrency } from "@/lib/utils";
+import type { InvoiceDetails } from "@/lib/invoice";
 import Link from "next/link";
 
 interface DashboardClientProps {
@@ -25,10 +26,10 @@ interface DashboardClientProps {
     totalCustomers: number;
     pendingInvoices: number;
     monthlyExpenses: number;
-    monthlyPayments: number;
+    totalPayments: number;
   };
   chartData: { name: string; revenue: number }[];
-  recentInvoices: any[];
+  recentInvoices: Pick<InvoiceDetails, "_id" | "customerId" | "invoiceNumber" | "date" | "status" | "total">[];
 }
 
 export function DashboardClient({ stats, chartData, recentInvoices }: DashboardClientProps) {
@@ -36,7 +37,7 @@ export function DashboardClient({ stats, chartData, recentInvoices }: DashboardC
     { name: 'Total Customers', value: stats.totalCustomers.toString(), icon: Users, color: 'bg-blue-500' },
     { name: 'Pending Invoices', value: formatCurrency(stats.pendingInvoices), icon: Receipt, color: 'bg-amber-500' },
     { name: 'Expenses (Month)', value: formatCurrency(stats.monthlyExpenses), icon: TrendingDown, color: 'bg-red-500' },
-    { name: 'Payments Received', value: formatCurrency(stats.monthlyPayments), icon: CreditCard, color: 'bg-green-500' },
+    { name: 'Payments Received', value: formatCurrency(stats.totalPayments), icon: CreditCard, color: 'bg-green-500' },
   ];
 
   return (
@@ -74,7 +75,7 @@ export function DashboardClient({ stats, chartData, recentInvoices }: DashboardC
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis dataKey="name" />
                 <YAxis tickFormatter={(value) => `₦${value}`} />
-                <Tooltip formatter={(value: any) => [formatCurrency(Number(value)), "Revenue"]} />
+                <Tooltip formatter={(value) => [formatCurrency(Number(value)), "Revenue"]} />
                 <Bar dataKey="revenue" fill="#3b82f6" />
               </BarChart>
             </ResponsiveContainer>

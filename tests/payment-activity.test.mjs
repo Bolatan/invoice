@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reconcilePaymentActivity, sumPaymentActivity } from '../src/lib/payment-activity.ts';
+import { reconcilePaymentActivity, sumAllPaymentActivity, sumPaymentActivity } from '../src/lib/payment-activity.ts';
 
 const customerId = { _id: 'customer', name: 'Contact', company: 'Company Ltd' };
 const invoice = { _id: 'inv-1', invoiceNumber: 'INV-001', customerId, total: 100000,
@@ -61,4 +61,16 @@ test('a recovered historical paid date populates the status-confirmation row and
   assert.equal(rows[0].date, historical.paidAt);
   assert.equal(sumPaymentActivity(rows, new Date('2026-11-01'), new Date('2026-12-01')), historical.total);
   assert.equal(sumPaymentActivity(rows, new Date('2026-12-01'), new Date('2027-01-01')), 0);
+});
+
+test('dashboard Payments Received totals every reconciled row across all dates, including undated legacy payments', () => {
+  const historicReceipt = { ...receipt, date: '2025-01-10T00:00:00Z' };
+  const legacy = { ...invoice, _id: 'inv-legacy', invoiceNumber: 'INV-OLD', paidAt: undefined,
+    paidSource: undefined, total: 20000.33 };
+  const rows = reconcilePaymentActivity([historicReceipt], [invoice, legacy]);
+  assert.deepEqual(rows.map(row => row.amount), [75000, 25000, 20000.33]);
+  assert.equal(sumAllPaymentActivity(rows), 120000.33);
+  assert.equal(sumPaymentActivity(rows, new Date('2026-12-01'), new Date('2027-01-01')), 75000);
+  assert.equal(sumAllPaymentActivity([]), 0);
+  assert.equal(sumAllPaymentActivity([{ ...receipt, amount: 0.1 }, { ...receipt, amount: 0.2 }]), 0.3);
 });
